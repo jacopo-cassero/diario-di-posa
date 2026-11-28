@@ -2543,7 +2543,10 @@ function rCons() {
       const voci = [...[...gruppi.values()].map(gg => ({ d: gg[0]._d, h: cardGruppoCons(gg, k) })), ...singoli.map(x => ({ d: x._d, h: null, x }))].sort((a, b) => String(a.d).localeCompare(b.d));
       const testa = `<div class="row between"><h3>${k === 'pag' ? 'Incassati (ultimi 2 mesi)' : l}</h3><span class="chip ${c} num">${gruppi.size + singoli.length} · ${eur(sum(singoli, imp) + sum([...gruppi.values()], gg => n2(gg[0].gruppoCons.imponibile)))}</span></div>`;
       if (k === 'pag') { h += `<details class="stack pagati" ${UI.pagAperti ? 'open' : ''}><summary>${testa}</summary>${voci.slice(0, quanti('cons-' + k)).map(v => v.h || cardFatt(v.x, k, imp)).join('') || '<div class="small muted">Niente qui.</div>'}${altri('cons-' + k, voci.length)}</details>`; return; }
-      h += `<section class="stack">${testa}
+      // più lavori dello stesso cliente da consuntivare: un consuntivo unico
+      const perCli = k === 'da_cons' || k === 'inv' ? [...singoli.filter(x => !x.gruppoCons?.id && x._d <= TODAY).reduce((m, x) => m.set(x.cliente || '', (m.get(x.cliente || '') || 0) + 1), new Map())].filter(([c, n]) => c && n > 1) : [];
+      const unico = perCli.map(([c, n]) => `<div class="notice small row between"><span><b>${esc(c)}</b> · ${n} lavori ${k === 'da_cons' ? 'da consuntivare' : 'da inviare'}</span><button class="btn sm dark" data-act="consUnico" data-arg="${esc(c)}" type="button">Consuntivo unico</button></div>`).join('');
+      h += `<section class="stack">${testa}${unico}
       ${voci.slice(0, quanti('cons-' + k)).map(v => v.h || ((x) => `<div class="card tap" ${tapLavCons(x)}><div class="row between"><span class="t">${esc(x.cliente)}</span><span class="price">${eur(imp(x))}</span></div><div class="small muted">${fmtD(x._d)} · ${x._k === 'lavori' ? 'Posa' : 'Intervento'}${x._t ? ' · ' + esc(x._t) : ''}${x.consRap ? ` · consuntivo con il rapporto del ${fmtD(x.consRap, { day: 'numeric', month: 'short' })}` : x.importoCons != null && Math.abs(x.importoCons - x.importo) > 0.009 ? ` · <s>${eur(x.importo)}</s> scontato` : ''}</div>
         ${k === 'acc' || k === 'cons' ? esitoConsHtml(x) : ''}
         <div class="row">${['da_cons', 'inv', 'acc'].includes(k) ? `<button class="btn sm ${k === 'da_cons' ? 'dark' : ''}" data-act="${x.consRap && k !== 'da_cons' ? 'rapCons' : 'cons'}" data-arg="${x._k}" data-id="${x.id}" type="button">${k === 'da_cons' ? 'Prepara consuntivo' : x.consRap ? 'Apri il rapporto' : 'Apri consuntivo'}</button>` : ''}${k === 'acc' && serveFirmaRiv(x) ? '<span class="small muted">Aspetta la firma del rivenditore</span>' : `<button class="btn sm" data-act="amm" data-arg="${x._k}" data-id="${x.id}" type="button">${PROSSIMO[k]}</button>`}${selStato(x._k, x.id, k)}</div></div>`)(v.x)).join('') || '<div class="small muted">Niente qui.</div>'}${altri('cons-' + k, voci.length)}</section>`;
@@ -3155,6 +3158,7 @@ function menuHtml() {
   <div class="tape" aria-hidden="true"></div>
   <div class="dr-sec">Sezioni</div>
   ${item('menuGo', 'cli', 'cli', 'Clienti', 'rubrica con lo storico di ogni cliente', UI.tab === 'cli')}
+  ${item('listinoVedi', '', 'prev', 'Listino in PDF', 'per trovare subito un prezzo')}
   ${item('menuGo', 'moduli', 'clip2', 'Moduli', 'compilati, divisi per modulo e rivenditore', UI.tab === 'moduli')}
   ${item('menuGo', 'an', 'an', 'Analisi', 'statistiche di lavoro e materiale', UI.tab === 'an')}
   ${item('menuGo', 'van', 'van', 'Furgone', 'scadenze e chilometri', UI.tab === 'van')}
@@ -4095,7 +4099,7 @@ function rPrev() {
   const anno = TODAY.slice(0, 4);
   const chiusi = S.preventivi.filter(p => ['accettato', 'rifiutato'].includes(p.stato));
   const acc = S.preventivi.filter(p => p.stato === 'accettato');
-  return `<div class="row between"><h2>Preventivi</h2><button class="btn primary" data-act="newPrev" type="button">${svg('plus')} Nuovo</button></div>
+  return `<div class="row between"><h2>Preventivi</h2><div class="row"><button class="btn" data-act="listinoVedi" type="button">${svg('doc', 'i')} Listino</button><button class="btn primary" data-act="newPrev" type="button">${svg('plus')} Nuovo</button></div></div>
   <div class="kpis"><div class="kpi"><div class="l">Da inviare</div><div class="v">${S.preventivi.filter(p => (p.stato || 'bozza') === 'bozza').length}</div></div><div class="kpi"><div class="l">In attesa</div><div class="v">${S.preventivi.filter(p => p.stato === 'inviato').length}</div></div><div class="kpi"><div class="l">Accettati ${anno}</div><div class="v">${eur(sum(acc.filter(p => (p.data || '').startsWith(anno)), p => totPrev(p).imponibile))}</div></div><div class="kpi"><div class="l">Tasso accettazione</div><div class="v">${chiusi.length ? Math.round(acc.length / chiusi.length * 100) + '%' : '—'}</div></div></div>
   <div class="seg" role="group" aria-label="Filtro">${FL.map(([k, l]) => `<button data-act="prevF" data-arg="${k}" aria-pressed="${UI.prevFilter === k}" type="button">${l}</button>`).join('')}</div>
   ${nCant ? `<div class="small muted">${nCant === 1 ? '1 preventivo è diventato posa o intervento: lo trovi' : `${nCant} preventivi sono diventati posa o intervento: li trovi`} dentro la scheda del cantiere.</div>` : ''}
@@ -4595,14 +4599,15 @@ function barraSelezione() {
     <div class="row"><button class="btn sm" data-act="selAnnulla" type="button">Annulla</button><button class="btn sm dark" data-act="selCons" type="button" ${j.length ? '' : 'disabled'}>Crea consuntivo</button></div></div>`;
 }
 let cmCtx = null;
-function sheetConsMulti(adj = {}) {
-  const jobs = lavoriSel();
+function sheetConsMulti(adj = {}, jobsIn = null) {
+  const jobs = jobsIn || lavoriSel();
   if (!jobs.length) { toast('Nei giorni scelti non ci sono pose o interventi completati'); return; }
   const clienti = [...new Set(jobs.map(j => j.x.cliente || ''))];
   const conta = c => jobs.filter(j => (j.x.cliente || '') === c).length;
   const cli = [...clienti].sort((a, b) => conta(b) - conta(a))[0];
   cmCtx = { jobs, adj, firma: cmCtx?.firma || '' }; consCtx = null;
-  openSheet('Consuntivo di più giorni', `
+  openSheet('Consuntivo unico', `
+    <div class="small muted">Un solo consuntivo, con dentro ogni lavoro (data, riferimento, voci e prezzi): il rivenditore ne firma uno solo. Togli la spunta ai lavori da lasciare fuori.</div>
     ${clienti.length > 1 ? F('Cliente', sel('cmCliente', clienti.map(c => [c, c || 'Senza nome']), cli)) : `<div class="small muted">Cliente</div><b>${esc(cli || 'Senza nome')}</b>`}
     <div class="fieldset"><span class="fs-t">Lavori compresi</span><div id="cmLista" class="stack"></div></div>
     ${F('IVA nel PDF', sel('iva', IVA.map(i => [i[0], i[1]]), String(AZ().ivaPredefinita)))}
@@ -5033,7 +5038,15 @@ document.addEventListener('click', async e => {
     case 'selMode': UI.sel = new Set(); render(); toast('Tocca i giorni da mettere nel consuntivo'); break;
     case 'selAnnulla': UI.sel = null; render(); break;
     case 'selCons': sheetConsMulti(); break;
-    case 'consMultiPdf': { const sc = jobsScelti(); if (!sc.length) { toast('Scegli almeno un lavoro'); break; } cmCtx.adj = leggiAgg(); cmCtx.firma = $('#f_consFirma')?.value || ''; apriPdf('consuntivo', { ...conAggiustamenti(docMulti(sc, $('#f_iva')?.value || AZ().ivaPredefinita), cmCtx.adj), firma: cmCtx.firma, firmaData: cmCtx.firma ? TODAY : '', consRef: refCons(sc.map(j => [j.kind, j.x])) }, () => sheetConsMulti(cmCtx.adj)); break; }
+    case 'consMultiPdf': { const sc = jobsScelti(); if (!sc.length) { toast('Scegli almeno un lavoro'); break; } cmCtx.adj = leggiAgg(); cmCtx.firma = $('#f_consFirma')?.value || ''; apriPdf('consuntivo', { ...conAggiustamenti(docMulti(sc, $('#f_iva')?.value || AZ().ivaPredefinita), cmCtx.adj), firma: cmCtx.firma, firmaData: cmCtx.firma ? TODAY : '', consRef: refCons(sc.map(j => [j.kind, j.x])) }, () => sheetConsMulti(cmCtx.adj, cmCtx.jobs)); break; }
+    case 'consUnico': {
+      // tutti i lavori di quel cliente ancora da consuntivare o da inviare (non già in un consuntivo unico)
+      const jobs = [...S.lavori.filter(x => !x.forse).map(x => ({ x, kind: 'lavori', d: x.data })), ...S.interventi.filter(i => i.stato === 'completato').map(x => ({ x, kind: 'interventi', d: x.dataProg || x.data }))]
+        .filter(j => (j.x.cliente || '') === arg && ['da_cons', 'inv'].includes(j.x.amm || 'da_cons') && !j.x.gruppoCons?.id && j.d && j.d <= TODAY)
+        .sort((a, b) => a.d.localeCompare(b.d));
+      if (jobs.length) sheetConsMulti({}, jobs); else toast('Non ci sono lavori da mettere insieme');
+      break;
+    }
     case 'intF': UI.intFilter = arg; render(); break;
     case 'prevCollTutti': filtraPrevColl(true); break;
     case 'mostraAltriLav': { const a = $('#altriLav'); if (a) a.hidden = false; b.remove(); break; }
@@ -5378,6 +5391,15 @@ document.addEventListener('click', async e => {
     case 'firmatoTogli': if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Togli?'; break; } prevFirmato = null; $('#firmatoBox').innerHTML = firmatoHtml(); toast('Tolto: tocca Salva'); break;
     case 'pianifica': { const p = prevCtx?.p; if (!p) break; sheetLav(null, { riferimento: p.riferimento || '', allegati: p.firmato ? [p.firmato] : [], cliente: p.cliente?.nome || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', calcolo: 'pezzo', righe: p.righe || [], importo: totPrev(p).imponibile, note: [p.oggetto, p.note].filter(Boolean).join(' – '), preventivoId: p.id }); break; }
     case 'editListino': sheetListino(); break;
+    case 'listinoVedi': {
+      // il tuo PDF caricato, se c'è; se no quello che crea l'app dal listino
+      document.getElementById('drawer') && chiudiMenu?.();
+      const L = LIST(), titolo = `Listino ${L.anno || ''}`.trim();
+      if (S.impostazioni?.accessi?.listinoPdf && store.st.mode !== 'demo') { apriPdfRiv({ id: 'tit' }, { path: `${store.owner()}/listino-rivenditori.pdf`, titolo, azioni: false }); break; }
+      try { await caricaImmagini(); apriPdfRiv({ id: 'tit' }, { titolo, azioni: false, bytes: creaListino({ listino: L, azienda: AZ(), immagini: IMG }) }); }
+      catch (e) { console.warn(e); toast('Non sono riuscito a creare il listino'); }
+      break;
+    }
     case 'editAzienda': sheetAzienda(); break;
     case 'addL': b.insertAdjacentHTML('beforebegin', listinoRow({ id: 'v' + Date.now().toString(36), nome: '', variante: '', prezzo: '', unita: 'pz' })); b.previousElementSibling.querySelector('[name="ln"]').focus(); break;
     case 'rmL': b.closest('.lrow').remove(); break;
