@@ -130,7 +130,7 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
   if (doc.note) note.push([`Note: ${doc.note}`, { size: 8 }]);
   const info = [];
   if (prev && +doc.validita > 0) info.push(`Validità dell'offerta: ${doc.validita} giorni dalla data del preventivo.`);
-  info.push(`Pagamento: bonifico bancario all'emissione della fattura${az.iban ? ` – IBAN ${az.iban}` : ''}.`);
+  info.push(`Pagamento: bonifico bancario all'emissione della fattura.`);
   note.push([info.join('\n'), { size: 8 }]);
   if (prev && az.notaImprevisti) note.push([az.notaImprevisti.toUpperCase() + (ora && ora.prezzo ? ` (${eur(ora.prezzo)}/ora)` : ''), { size: 7.2, font: 'bold', color: C.rosso }]);
   const altNote = note.reduce((a, [t, o]) => a + pdf.wrap(t, nw, o.size, o.font || 'normal').length * o.size * 1.3 / (72 / 25.4) + 1.6, 0);

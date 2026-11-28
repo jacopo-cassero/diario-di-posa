@@ -4845,14 +4845,13 @@ function sheetAzienda() {
     ${F('Ragione sociale', inp('ragioneSociale', a.ragioneSociale, 'text', 'required'))}
     <div class="g2">${F('Partita IVA', inp('piva', a.piva))}${F('Telefono', inp('telefono', a.telefono, 'tel'))}</div>
     <div class="g2">${F('Email', inp('email', a.email, 'email'))}${F('Indirizzo (facoltativo)', inp('indirizzo', a.indirizzo))}</div>
-    ${F('IBAN per i pagamenti (facoltativo)', inp('iban', a.iban))}
     <div class="g2">${F('IVA predefinita', sel('ivaPredefinita', IVA.map(i => [i[0], i[1]]), String(a.ivaPredefinita)))}${F('Validità preventivi (giorni)', inp('validitaGiorni', a.validitaGiorni, 'number'))}</div>
     ${F('Nome dei PDF', sel('nomePdf', [['tipo', 'Documento - Riferimento (es. Consuntivo - Fam. Rossi)'], ['rif', 'Riferimento - Documento (es. Fam. Rossi - Consuntivo)']], a.nomePdf === 'rif' ? 'rif' : 'tipo'))}
     ${F('Avviso imprevisti (solo nei preventivi)', inp('notaImprevisti', a.notaImprevisti))}
     ${F('Termini e condizioni allegati ai preventivi', `<textarea id="f_condTesto" name="condizioni" style="min-height:280px">${esc(a.condizioni)}</textarea>`)}
     <div class="small muted">Separa i punti con una riga vuota: la prima riga di ogni punto è il titolo.</div>`,
   async fd => {
-    const d = {}; ['ragioneSociale', 'piva', 'telefono', 'email', 'indirizzo', 'iban', 'ivaPredefinita', 'nomePdf', 'notaImprevisti', 'condizioni'].forEach(k => d[k] = String(fd.get(k) || '').trim());
+    const d = {}; ['ragioneSociale', 'piva', 'telefono', 'email', 'indirizzo', 'ivaPredefinita', 'nomePdf', 'notaImprevisti', 'condizioni'].forEach(k => d[k] = String(fd.get(k) || '').trim());
     d.validitaGiorni = n2(fd.get('validitaGiorni')) || 30;
     store.put('cfg', 'azienda', d); toast('Dati salvati');
   });
