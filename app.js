@@ -1063,12 +1063,15 @@ const tipoDocRiv = d => { const c = String(d.path || '').split('/').slice(-2, -1
 function rRivMieiDoc() {
   if (!RIV.docCarico) { caricaDocRiv(); return `<div class="empty">Caricamento dei documenti…</div>`; }
   const visti = new Set(), M = (RIV.mieiDoc || []).filter(d => { const k = chiaveDoc(d); if (visti.has(k)) return false; visti.add(k); return true; }).map(d => ({ ...d, tipo: tipoDocRiv(d) }));
+  // preventivi e consuntivi che aspettano la sua risposta: in cima, da soli; firmati e risposti restano nelle cartelle
+  const inAttesa = d => (d.kind === 'preventivi' || !!d.consuntivo) && !d.esito, daFirm = M.filter(inAttesa);
   const tipi = [...new Set(M.map(d => d.tipo))].sort((a, b) => ORD_TIPI(a) - ORD_TIPI(b) || a.localeCompare(b));
   const card0 = d => `<button type="button" class="card docriv" data-act="rivMioDoc" data-id="${esc(d.id)}"><div class="row between"><span class="t">${esc(d.titolo)}</span>${svg('doc', 'i')}</div><div class="small muted">${d.data ? fmtD(d.data, { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' : ''}PDF</div></button>`;
   const card = d => d.kind === 'preventivi' && esitoPrevRiv(d) ? `<div class="docesito">${card0(d)}${esitoPrevRiv(d)}</div>` : d.consuntivo ? `<div class="docesito">${card0(d)}${esitoConsRiv(d)}</div>` : card0(d);
   return `<div class="row between"><h2>I tuoi documenti</h2><button class="btn sm" data-act="rivDocAgg" type="button">Aggiorna</button></div>
   <div class="small muted">I documenti dei tuoi lavori in PDF: preventivi, rapporti di cantiere, verbali di fine lavori e moduli firmati.</div>
-  ${M.length ? tipi.map(t => { const L = M.filter(d => d.tipo === t); return `<details class="cartella" ${tipi.length === 1 ? 'open' : ''}><summary>${svg('folder', 'i')} <b>${esc(t)}</b> <span class="chip">${L.length}</span></summary><div class="stack">${L.map(card).join('')}</div></details>`; }).join('') : '<div class="empty small">Ancora nessun documento. Quando chiudo un tuo lavoro, il rapporto e i verbali compaiono qui.</div>'}`;
+  ${daFirm.length ? `<section class="stack dafirmare"><div class="row between"><h3>Da firmare</h3><span class="chip warn">${daFirm.length}</span></div>${daFirm.map(card).join('')}</section>` : ''}
+  ${M.length ? tipi.filter(t => M.some(d => d.tipo === t && !inAttesa(d))).map(t => { const L = M.filter(d => d.tipo === t && !inAttesa(d)); return `<details class="cartella" ${tipi.length === 1 && !daFirm.length ? 'open' : ''}><summary>${svg('folder', 'i')} <b>${esc(t)}</b> <span class="chip">${L.length}</span></summary><div class="stack">${L.map(card).join('')}</div></details>`; }).join('') : '<div class="empty small">Ancora nessun documento. Quando chiudo un tuo lavoro, il rapporto e i verbali compaiono qui.</div>'}`;
 }
 function rRivDocumenti() {
   if (!RIV.docCarico) { caricaDocRiv(); return `<div class="empty">Caricamento dei documenti…</div>`; }
