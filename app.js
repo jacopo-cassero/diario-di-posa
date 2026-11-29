@@ -959,8 +959,11 @@ function rRapportiRiv() {
   const nomeG = k => gr.get(k)?.nome || 'Rivenditore non più attivo';
   const sel = UI.rappG && docs.some(d => d.g === UI.rappG) ? UI.rappG : null, cat = sel && UI.rappT && docs.some(d => d.g === sel && d.tipo === UI.rappT) ? UI.rappT : null;
   const cartella = (act, arg, nome, n, sub = '') => `<button type="button" class="card folderc" data-act="${act}" data-arg="${esc(arg)}">${svg('folder')}<span class="mid"><b>${esc(nome)}</b>${sub ? `<span class="small muted">${esc(sub)}</span>` : ''}</span><span class="chip">${n}</span><span class="go">›</span></button>`;
-  const doc = d => `<div class="card"><div class="row between"><span class="t">${esc(d.titolo)}</span></div><div class="small muted">${d.data ? fmtD(d.data, { day: 'numeric', month: 'long', year: 'numeric' }) : ''}</div>
-    <div class="row"><button class="btn sm" data-act="rappApri" data-id="${esc(d.id)}" type="button">${svg('doc', 'i')} Apri</button>${d.lavoro_id && S[d.kind || 'lavori']?.some(x => x.id === d.lavoro_id) ? `<button class="btn sm" data-act="${d.kind === 'preventivi' ? 'editPrev' : d.kind === 'interventi' ? 'editInt' : 'editLav'}" data-id="${esc(d.lavoro_id)}" type="button">${d.kind === 'preventivi' ? 'Vai al preventivo' : 'Vai al lavoro'}</button>` : ''}<button class="btn sm" data-act="rappTogli" data-id="${esc(d.id)}" type="button">Togli dalla cartella</button></div></div>`;
+  // stato della risposta del rivenditore (accettato e firmato, variazione, non accettato)
+  const esitoDoc = d => !d.esito ? (d.kind === 'preventivi' || d.consuntivo ? '<span class="chip">In attesa di risposta</span>' : '')
+    : d.esito === 'accettato' ? `<span class="chip ok">${d.firma_path ? 'Accettato e firmato' : 'Accettato'}</span>` : d.esito === 'variazione' ? '<span class="chip warn">Variazione chiesta</span>' : '<span class="chip bad">Non accettato</span>';
+  const doc = d => `<div class="card"><div class="row between"><span class="t">${esc(d.titolo)}${d.firma_path ? ' · firmato' : ''}</span>${esitoDoc(d)}</div><div class="small muted">${d.data ? fmtD(d.data, { day: 'numeric', month: 'long', year: 'numeric' }) : ''}${d.firma_path && d.firma_nome ? ` · firmato da ${esc(d.firma_nome)}${d.firma_quando ? ' il ' + esc(quandoMod(d.firma_quando)) : ''}` : ''}</div>
+    <div class="row"><button class="btn sm" data-act="rappApri" data-id="${esc(d.id)}" type="button">${svg('doc', 'i')} ${d.firma_path ? 'Apri quello firmato' : 'Apri'}</button>${d.firma_path ? `<button class="btn sm" data-act="rappApri" data-arg="originale" data-id="${esc(d.id)}" type="button">Originale</button>` : ''}${d.lavoro_id && S[d.kind || 'lavori']?.some(x => x.id === d.lavoro_id) ? `<button class="btn sm" data-act="${d.kind === 'preventivi' ? 'editPrev' : d.kind === 'interventi' ? 'editInt' : 'editLav'}" data-id="${esc(d.lavoro_id)}" type="button">${d.kind === 'preventivi' ? 'Vai al preventivo' : 'Vai al lavoro'}</button>` : ''}<button class="btn sm" data-act="rappTogli" data-id="${esc(d.id)}" type="button">Togli dalla cartella</button></div></div>`;
   const percorso = `<div class="crumbs small"><button type="button" class="linkbtn" data-act="rappVai" data-arg="">Tutti i rivenditori</button>${sel ? ` › ${cat ? `<button type="button" class="linkbtn" data-act="rappVai" data-arg="${esc(sel)}">${esc(nomeG(sel))}</button> › <b>${esc(cat)}</b>` : `<b>${esc(nomeG(sel))}</b>`}` : ''}</div>`;
   let corpo;
   if (!sel) {
@@ -5087,7 +5090,7 @@ document.addEventListener('click', async e => {
     }
     case 'rappVai': UI.rappG = arg || null; UI.rappT = null; render(); window.scrollTo({ top: 0 }); break;
     case 'rappTipo': UI.rappT = arg; render(); window.scrollTo({ top: 0 }); break;
-    case 'rappApri': { const d = (RAPP.lista || []).find(x => x.id === id); if (d) scaricaFile(d.path, d.titolo.replace(/[\/\\:*?"<>|]+/g, '-') + '.pdf'); break; }
+    case 'rappApri': { const d = (RAPP.lista || []).find(x => x.id === id); if (!d) break; const firmato = d.firma_path && arg !== 'originale'; apriPdfRiv({ id: 'tit' }, { path: firmato ? d.firma_path : d.path, titolo: (d.titolo || 'Documento') + (firmato ? ' · firmato' : ''), azioni: false }); break; }
     case 'rappTogli': {
       const d = (RAPP.lista || []).find(x => x.id === id); if (!d) break;
       if (!confirm('Togliere questo documento dall\'area del rivenditore?')) break;
