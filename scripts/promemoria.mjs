@@ -175,6 +175,17 @@ for (const q of cambiPrev || []) {
   scrivi(`Rivenditore avvisato: preventivo ${q.stato}`);
 }
 
+// Preventivi e consuntivi messi nella sua cartella da firmare (anche quello corretto dopo una variazione): un avviso per ogni invio.
+const daFirmare = await leggiSeEsiste('/documenti_cliente?esito=is.null&select=id,rivenditore,titolo,kind,consuntivo,creato,avviso_riv');
+const firmaDoc = d => String(new Date(d.creato).getTime());   // ogni nuovo invio cambia «creato»
+for (const d of (daFirmare || []).filter(d => (d.kind === 'preventivi' || d.consuntivo) && d.creato && d.avviso_riv !== firmaDoc(d))) {
+  const cons = !!d.consuntivo, rimandato = !!d.avviso_riv;
+  const title = cons ? (rimandato ? 'Consuntivo corretto da firmare' : 'Consuntivo da firmare') : (rimandato ? 'Preventivo aggiornato da firmare' : 'Preventivo da firmare');
+  await manda(d.rivenditore, JSON.stringify({ title, body: `${d.titolo || ''}\nLo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `doc-${d.id}` }));
+  await segnaAvvisoRiv('documenti_cliente', d.id, firmaDoc(d));
+  scrivi(`Rivenditore avvisato: ${title.toLowerCase()}`);
+}
+
 // rivenditori e dipendenti ricevono solo gli avvisi che li riguardano, non i promemoria del titolare
 const soloAvvisi = new Set(((await leggiSeEsiste('/membri?ruolo=in.(rivenditore,dipendente)&select=user_id')) || []).map(m => m.user_id));
 for (const uid of users) {

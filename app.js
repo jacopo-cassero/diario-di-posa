@@ -1064,7 +1064,8 @@ function rRivMieiDoc() {
   if (!RIV.docCarico) { caricaDocRiv(); return `<div class="empty">Caricamento dei documenti…</div>`; }
   const visti = new Set(), M = (RIV.mieiDoc || []).filter(d => { const k = chiaveDoc(d); if (visti.has(k)) return false; visti.add(k); return true; }).map(d => ({ ...d, tipo: tipoDocRiv(d) }));
   // preventivi e consuntivi che aspettano la sua risposta: in cima, da soli; firmati e risposti restano nelle cartelle
-  const inAttesa = d => (d.kind === 'preventivi' || !!d.consuntivo) && !d.esito, daFirm = M.filter(inAttesa);
+  // la variazione chiesta resta qui finché non arriva il consuntivo corretto da firmare
+  const inAttesa = d => (d.kind === 'preventivi' || !!d.consuntivo) && (!d.esito || (d.consuntivo && d.esito === 'variazione')), daFirm = M.filter(inAttesa);
   const tipi = [...new Set(M.map(d => d.tipo))].sort((a, b) => ORD_TIPI(a) - ORD_TIPI(b) || a.localeCompare(b));
   const card0 = d => `<button type="button" class="card docriv" data-act="rivMioDoc" data-id="${esc(d.id)}"><div class="row between"><span class="t">${esc(d.titolo)}</span>${svg('doc', 'i')}</div><div class="small muted">${d.data ? fmtD(d.data, { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' : ''}PDF</div></button>`;
   const card = d => d.kind === 'preventivi' && esitoPrevRiv(d) ? `<div class="docesito">${card0(d)}${esitoPrevRiv(d)}</div>` : d.consuntivo ? `<div class="docesito">${card0(d)}${esitoConsRiv(d)}</div>` : card0(d);
