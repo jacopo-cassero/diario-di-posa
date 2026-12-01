@@ -4052,7 +4052,7 @@ document.addEventListener('input', e => { if (e.target.id !== 'listCerca') retur
 function rigaHtml(r) {
   const L = LIST();
   if (r.voce === 'sconto') return `<div class="riga sconto" data-voce="sconto">
-    <div class="riga-top"><input name="rd" value="${esc(r.descr || 'Sconto')}" placeholder="Sconto" aria-label="Descrizione"><button type="button" data-act="rmRiga" aria-label="Togli sconto">×</button></div>
+    <div class="riga-top"><input name="rd" value="${esc(r.descr || 'Sconto')}" placeholder="Sconto" aria-label="Descrizione"><span class="riga-sposta"><button type="button" data-act="rigaSu" aria-label="Sposta su">↑</button><button type="button" data-act="rigaGiu" aria-label="Sposta giù">↓</button></span><button type="button" data-act="rmRiga" aria-label="Togli sconto">×</button></div>
     <div class="riga-num">
       <input name="rq" type="hidden" value="1">
       <label class="f"><span>In</span><select name="ru"><option value="corpo" ${r.unita !== 'pct' ? 'selected' : ''}>€</option><option value="pct" ${r.unita === 'pct' ? 'selected' : ''}>%</option></select></label>
@@ -4061,7 +4061,7 @@ function rigaHtml(r) {
     </div>
   </div>`;
   return `<div class="riga" data-voce="${esc(r.voce || '')}" data-magg="${esc(r.magg || '')}">
-    <div class="riga-top"><input name="rd" value="${esc(r.descr || '')}" placeholder="Descrizione della voce" aria-label="Descrizione"><button type="button" data-act="rmRiga" aria-label="Togli voce">×</button></div>
+    <div class="riga-top"><input name="rd" value="${esc(r.descr || '')}" placeholder="Descrizione della voce" aria-label="Descrizione"><span class="riga-sposta"><button type="button" data-act="rigaSu" aria-label="Sposta su">↑</button><button type="button" data-act="rigaGiu" aria-label="Sposta giù">↓</button></span><button type="button" data-act="rmRiga" aria-label="Togli voce">×</button></div>
     <div class="riga-num">
       <label class="f"><span>Q.tà</span><input name="rq" type="number" step="any" inputmode="decimal" value="${esc(r.qta ?? 1)}"></label>
       <label class="f"><span>Tipo</span><select name="ru">${UNITA_OPT.map(([k, l]) => `<option value="${k}" ${k === (r.unita || 'pz') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -5478,6 +5478,15 @@ document.addEventListener('click', async e => {
     case 'addSconto': $('#righe').insertAdjacentHTML('beforeend', rigaHtml({ voce: 'sconto', descr: 'Sconto', unita: 'corpo', qta: 1, prezzo: '' })); aggiornaTotali(); $('#righe').lastElementChild.querySelector('[name="rp"]').focus(); break;
     case 'addLibera': $('#righe').insertAdjacentHTML('beforeend', rigaHtml({ descr: '', unita: 'corpo', qta: 1, prezzo: '' })); aggiornaTotali(); $('#righe').lastElementChild.querySelector('[name="rd"]').focus(); break;
     case 'rmRiga': b.closest('.riga').remove(); aggiornaTotali(); break;
+    case 'rigaSu': case 'rigaGiu': {
+      // sposta la voce: l'ordine delle voci è quello del PDF
+      const r = b.closest('.riga'), su = a === 'rigaSu', altra = su ? r?.previousElementSibling : r?.nextElementSibling;
+      if (!r || !altra?.classList.contains('riga')) break;
+      su ? altra.before(r) : altra.after(r);
+      r.classList.add('spostata'); setTimeout(() => r.classList.remove('spostata'), 600);
+      r.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); r.querySelector(`[data-act="${a}"]`)?.focus();
+      aggiornaTotali(); break;
+    }
     case 'ricalcola': { const imp = $('#f_importo') || $('#f_costo'); if (imp) { imp.dataset.auto = '1'; aggiornaTotali(); } break; }
     case 'prevPdf': {
       const form = $('#sheetForm');

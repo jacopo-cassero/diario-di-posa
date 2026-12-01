@@ -723,3 +723,10 @@ body.noscroll{overflow:hidden}
 .pdfview>footer .btn{flex:1 1 160px;max-width:340px}
 .filebtn{cursor:pointer}
 .pdfview>header .btn{background:transparent;color:#fff;border-color:rgb(255 255 255/.55)}
+
+/* sposta le voci su e giù */
+.riga-sposta{display:flex;flex:none}
+.riga-top .riga-sposta button{font-size:1.05rem;width:30px;min-height:40px;border-radius:7px}
+.riga-top .riga-sposta button:hover{background:var(--surface)}
+#righe .riga:first-child [data-act="rigaSu"],#righe .riga:last-child [data-act="rigaGiu"]{visibility:hidden}
+.riga.spostata{outline:2px solid var(--tape);outline-offset:1px;transition:outline-color .6s}
