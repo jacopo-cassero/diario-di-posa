@@ -181,7 +181,10 @@ const firmaDoc = d => String(new Date(d.creato).getTime());   // ogni nuovo invi
 for (const d of (daFirmare || []).filter(d => (d.kind === 'preventivi' || d.consuntivo) && d.creato && d.avviso_riv !== firmaDoc(d))) {
   const cons = !!d.consuntivo, rimandato = !!d.avviso_riv;
   const title = cons ? (rimandato ? 'Consuntivo corretto da firmare' : 'Consuntivo da firmare') : (rimandato ? 'Preventivo aggiornato da firmare' : 'Preventivo da firmare');
-  await manda(d.rivenditore, JSON.stringify({ title, body: `${d.titolo || ''}\nLo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `doc-${d.id}` }));
+  // a chi può firmarlo (titolare per i preventivi, titolare e amministrazione per i consuntivi); se lo script dei ruoli non c'è, al rivenditore della cartella
+  let dest = null;
+  try { const r = await fetch(base + '/rpc/destinatari_documento', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ documento: d.id }) }); if (r.ok) dest = (await r.json()).map(x => typeof x === 'string' ? x : x?.destinatari_documento).filter(Boolean); } catch {}
+  for (const uid of new Set(dest?.length ? dest : [d.rivenditore])) await manda(uid, JSON.stringify({ title, body: `${d.titolo || ''}\nLo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `doc-${d.id}` }));
   await segnaAvvisoRiv('documenti_cliente', d.id, firmaDoc(d));
   scrivi(`Rivenditore avvisato: ${title.toLowerCase()}`);
 }

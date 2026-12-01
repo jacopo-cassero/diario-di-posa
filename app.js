@@ -82,6 +82,9 @@ window.addEventListener('hashchange', () => { readHash(); render(); });
 /* =====================================================================
    ACCESSI: titolari, rivenditori e dipendenti
    ===================================================================== */
+const PROFILI_RIV = [['titolare', 'Titolare dell\'azienda', 'vede tutto, di tutte le sedi; accetta e firma preventivi e consuntivi'], ['logistica', 'Logistica / commerciale', 'calendario, cantieri, date e preventivi con i prezzi; non vede i consuntivi; mette in calendario i preventivi firmati'], ['amministrazione', 'Amministrazione', 'solo preventivi e consuntivi che mandi; firma i consuntivi; senza sede vale per tutte le sedi']];
+const profiloDi = m => m?.profilo || 'titolare';
+const radioProfilo = (nome, val) => `<div class="fieldset" data-prof><span class="fs-t">Ruolo nell'azienda del rivenditore</span>${PROFILI_RIV.map(([k, l, d]) => `<label class="radiorow"><input type="radio" name="${nome}" value="${k}" ${k === val ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`).join('')}</div>`;
 const RUOLI = [['titolare', 'Titolare', 'vede e modifica tutto, come te'], ['rivenditore', 'Rivenditore', 'vede solo libero/occupato e prenota le giornate libere'], ['dipendente', 'Dipendente', 'vede solo i lavori assegnati a lui, senza prezzi']];
 const nomeRuolo = k => (RUOLI.find(r => r[0] === k) || [k, k])[1];
 const GESTORE = () => ['proprietario', 'titolare'].includes(store.st.ruolo);
@@ -208,7 +211,7 @@ function rAccessi() {
       ${r.messaggio ? `<div class="small">${esc(r.messaggio)}</div>` : ''}
       <div class="row"><button class="btn sm primary" data-act="accDai" data-id="${r.id}" type="button">Dai accesso</button><button class="btn sm" data-act="accRifiuta" data-id="${r.id}" type="button">Rifiuta</button></div></div>`).join('')}</section>` : ''}
   <section class="stack"><h3>Persone con accesso</h3>
-    ${perRuolo.map(([k, l, L]) => L.length ? `<div class="panel"><div class="fs-t">${L.length > 1 ? { titolare: 'Titolari', rivenditore: 'Rivenditori', dipendente: 'Dipendenti' }[k] : l}</div>${L.map(m => `<div class="list-line" role="button" tabindex="0" data-act="accMembro" data-id="${m.user_id}"><div><b>${esc(m.nome || m.email)}</b><div class="small muted">${[m.azienda, m.email, m.telefono].filter(Boolean).map(esc).join(' · ')}</div></div><span class="chip ${m.stato === 'attivo' ? 'ok' : 'bad'}">${m.stato === 'attivo' ? (m.cambio_password ? 'primo accesso' : 'attivo') : 'sospeso'}</span></div>`).join('')}</div>` : '').join('') || `<div class="empty small">Ancora nessuno. Manda il link o tocca <b>+ Persona</b>.</div>`}
+    ${perRuolo.map(([k, l, L]) => L.length ? `<div class="panel"><div class="fs-t">${L.length > 1 ? { titolare: 'Titolari', rivenditore: 'Rivenditori', dipendente: 'Dipendenti' }[k] : l}</div>${L.map(m => `<div class="list-line" role="button" tabindex="0" data-act="accMembro" data-id="${m.user_id}"><div><b>${esc(m.nome || m.email)}</b>${m.ruolo === 'rivenditore' && m.profilo && m.profilo !== 'titolare' ? ` <span class="chip">${esc(PROFILI_RIV.find(x => x[0] === m.profilo)?.[1] || '')}</span>` : ''}<div class="small muted">${[m.azienda, m.email, m.telefono].filter(Boolean).map(esc).join(' · ')}</div></div><span class="chip ${m.stato === 'attivo' ? 'ok' : 'bad'}">${m.stato === 'attivo' ? (m.cambio_password ? 'primo accesso' : 'attivo') : 'sospeso'}</span></div>`).join('')}</div>` : '').join('') || `<div class="empty small">Ancora nessuno. Manda il link o tocca <b>+ Persona</b>.</div>`}
   </section>
   <h3>Link e impostazioni</h3>
   <section class="panel stack"><b>Link per scaricare l'app e chiedere l'accesso</b>
@@ -263,6 +266,7 @@ function sheetDaiAccesso(r = {}) {
     <div class="g2">${F('Nome e cognome', inp('anome', r.nome, 'text', 'required'))}${F('Azienda', inp('aazienda', r.azienda))}</div>
     <div class="g2">${F('Email (per accedere)', inp('aemail', r.email, 'email', 'required'))}${F('Telefono', inp('atel', r.telefono, 'tel'))}</div>
     <div class="fieldset"><span class="fs-t">Che accesso gli dai</span>${RUOLI.map(([k, l, d]) => `<label class="radiorow"><input type="radio" name="aruolo" value="${k}" ${k === (['rivenditore', 'dipendente'].includes(r.ruolo) ? r.ruolo : 'rivenditore') ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`).join('')}</div>
+    <div id="aProfBox">${radioProfilo('aprof', 'titolare')}</div>
     ${F('Password provvisoria', inp('apw', pwProvvisoria(), 'text', 'required minlength="8" autocomplete="off"'))}
     <div class="small muted">Al primo accesso gli chiede di sceglierne una sua. Dopo il salvataggio ti preparo il messaggio con email e password da mandargli.</div>`,
   async fd => {
@@ -273,9 +277,14 @@ function sheetDaiAccesso(r = {}) {
     // l'account c'era già (per esempio creato prima e mai usato): se è solo un accesso alla tua app gli do questa password nuova
     let pwNuova = !acc.esistente;
     if (acc.esistente && !r.id && nuovoId) { try { await store.rpc('nuova_password_membro', { utente: nuovoId, pw }); pwNuova = true; } catch (e) { console.warn(e); } }
+    if (ruolo === 'rivenditore' && nuovoId && fd.get('aprof') && fd.get('aprof') !== 'titolare') {
+      const r3 = await store.tabella('membri').update({ profilo: fd.get('aprof') }).eq('user_id', nuovoId); if (r3.error) toast('Per i ruoli lancia prima lo script ruoli_rivenditore.sql');
+    }
     await caricaAccessi(true);
     setTimeout(() => sheetCredenziali({ nome: String(fd.get('anome')).trim(), email, pw: pwNuova ? pw : '', ruolo, tel: String(fd.get('atel')).trim(), conferma: acc.conferma }), 50);
   }, { saveLabel: 'Crea accesso' });
+  const mostraProf = () => { const b = $('#aProfBox'); if (b) b.hidden = document.querySelector('#sheetBody input[name="aruolo"]:checked')?.value !== 'rivenditore'; };
+  document.querySelectorAll('#sheetBody input[name="aruolo"]').forEach(x => x.addEventListener('change', mostraProf)); mostraProf();
 }
 function sheetCredenziali(c) {
   const t = [`Ciao ${c.nome.split(' ')[0]}, ti ho dato l'accesso al Diario di Posa di ${AZ().ragioneSociale || 'Cassero Installazioni'} come ${nomeRuolo(c.ruolo).toLowerCase()}.`, '',
@@ -292,10 +301,12 @@ function sheetMembro(m) {
     <div class="small muted">${[m.azienda, m.email, m.telefono].filter(Boolean).map(esc).join(' · ')}</div>
     <div class="fieldset"><span class="fs-t">Accesso</span>${RUOLI.map(([k, l, d]) => `<label class="radiorow"><input type="radio" name="mruolo" value="${k}" ${k === m.ruolo ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`).join('')}</div>
     ${tog('mattivo', 'Accesso attivo', m.stato === 'attivo', 'spento: non vede più niente finché non lo riattivi')}
+    ${m.ruolo === 'rivenditore' ? radioProfilo('mprof', profiloDi(m)) : ''}
     <div class="g2">${F('Nome', inp('mnome2', m.nome))}${F('Telefono', inp('mtel2', m.telefono, 'tel'))}</div>
     ${m.ruolo === 'rivenditore' ? `${F('Cliente della rubrica', `<select name="mcli" id="f_mcli"><option value="">Riconosci dal nome (${esc(m.azienda || m.nome || '')})</option>${[...S.clienti].sort((a, b) => a.nome.localeCompare(b.nome)).map(c => `<option value="${esc(c.id)}" ${m.cliente_id === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select>`)}<div class="small muted">Il rivenditore vede nel suo calendario tutte le pose e gli interventi di questo cliente, anche quelli segnati prima del suo accesso, e i rapporti di cantiere che pubblichi per lui.</div>` : ''}`,
   async fd => {
     const agg = { ruolo: fd.get('mruolo'), stato: fd.get('mattivo') ? 'attivo' : 'sospeso', nome: String(fd.get('mnome2')).trim(), telefono: String(fd.get('mtel2')).trim() };
+    if (fd.get('mprof') && fd.get('mprof') !== profiloDi(m)) { const r4 = await store.tabella('membri').update({ profilo: fd.get('mprof') }).eq('user_id', m.user_id); if (r4.error) toast('Per i ruoli lancia prima lo script ruoli_rivenditore.sql'); }
     if (fd.has('msede')) { const sd = String(fd.get('msede') || '').trim().slice(0, 60); if (sd !== sedeDi(m)) { const r2 = await store.tabella('membri').update({ sede: sd || null }).eq('user_id', m.user_id); if (r2.error) toast('Per le sedi lancia prima lo script sedi_rivenditori.sql'); } }
     if (fd.has('mcli')) { const c = S.clienti.find(x => x.id === fd.get('mcli')); const r1 = await store.tabella('membri').update({ cliente_id: c?.id || null, cliente_nome: c?.nome || null }).eq('user_id', m.user_id); if (r1.error) toast('Per collegare il cliente lancia prima lo script area_rivenditore.sql'); }
     const { error } = await store.tabella('membri').update(agg).eq('user_id', m.user_id);
@@ -593,8 +604,9 @@ function cardMiaPren(p) {
 /** I miei preventivi che posso mettere in calendario: non rifiutati e non ancora prenotati. */
 function prevPrenotabili() {
   const giaPren = new Set((RIV.mie || []).filter(p => ['richiesta', 'confermata'].includes(p.stato)).map(p => p.scheda?.preventivoId).filter(Boolean));
-  return (RIV.prevDoc || []).filter(d => d.lavoro_id && d.esito !== 'rifiutato' && !giaPren.has(d.lavoro_id))
-    .sort((a, b) => (a.esito === 'accettato' ? 0 : 1) - (b.esito === 'accettato' ? 0 : 1) || String(b.titolo).localeCompare(String(a.titolo)));
+  // solo i preventivi già accettati e firmati dal titolare
+  return (RIV.prevDoc || []).filter(d => d.lavoro_id && d.esito === 'accettato' && !giaPren.has(d.lavoro_id))
+    .sort((a, b) => String(b.titolo).localeCompare(String(a.titolo)));
 }
 async function sheetPrenota() {
   const da = RIV.da, a = RIV.a || RIV.da;
@@ -605,14 +617,14 @@ async function sheetPrenota() {
     <div class="notice small"><b>${a > da ? `Dal ${fmtD(da, { day: 'numeric', month: 'long' })} al ${fmtD(a, { day: 'numeric', month: 'long' })}` : fmtD(da, { weekday: 'long', day: 'numeric', month: 'long' })}</b> · la data resta <b>in forse per te</b> finché non la accetto: nessun altro la può chiedere.</div>
     <div class="fieldset"><span class="fs-t">Per cosa</span>
       <label class="radiorow"><input type="radio" name="pmodo" value="preventivo" checked><span><b>Un lavoro nuovo da preventivare</b><small>Scrivi cosa c'è da fare: ti preparo il preventivo per questa data.</small></span></label>
-      ${prevOk.length ? `<label class="radiorow"><input type="radio" name="pmodo" value="esistente"><span><b>Un preventivo che ti ho già fatto</b><small>Scegli il preventivo: prenoti la posa per questa data.</small></span></label>` : ''}
+      ${prevOk.length ? `<label class="radiorow"><input type="radio" name="pmodo" value="esistente"><span><b>Un preventivo che ti ho già fatto</b><small>Scegli il preventivo firmato: prenoti la posa per questa data.</small></span></label>` : ''}
       <label class="radiorow"><input type="radio" name="pmodo" value="affiancamento"><span><b>Affiancamento a ore</b><small>Vengo a lavorare insieme ai tuoi ragazzi: la giornata è a tariffa oraria.</small></span></label>
     </div>
     <div id="pPrev" class="stack">
       ${F('Lavoro da fare *', `<textarea id="f_pdescr" name="pdescr" rows="4" placeholder="Es. 5 porte interne da montare in via Roma 12, smontaggio delle vecchie, coprifili…"></textarea>`)}
     </div>
     <div id="pEsist" class="stack" hidden>
-      ${F('Preventivo *', `<select id="f_pprev" name="pprev"><option value="">Scegli…</option>${prevOk.map(d => `<option value="${esc(d.id)}">${esc(d.titolo || 'Preventivo')}${d.esito === 'accettato' ? ' · accettato' : ' · non ancora accettato'}</option>`).join('')}</select>`)}
+      ${F('Preventivo *', `<select id="f_pprev" name="pprev"><option value="">Scegli…</option>${prevOk.map(d => `<option value="${esc(d.id)}">${esc(d.titolo || 'Preventivo')}${d.firma_path ? ' · firmato' : ' · accettato'}</option>`).join('')}</select>`)}
       ${F('Note (facoltative)', `<textarea id="f_pnotaes" name="pnotaes" rows="2" placeholder="Es. il cliente è pronto, chiavi in portineria"></textarea>`)}
     </div>
     <div id="pAff" class="stack" hidden>
@@ -788,6 +800,7 @@ const firmabile = d => !!d && (d.kind === 'preventivi' || !!d.consuntivo);
 function azioniPdfRiv(d) {
   if (!firmabile(d)) return '';
   const cons = !!d.consuntivo, id = esc(d.id);
+  if (!d.esito && !puoFirmare(d)) return `<span class="small muted">${cons ? 'Il consuntivo lo firmano il titolare o l\'amministrazione.' : 'Il preventivo lo accetta e lo firma il titolare: quando è firmato lo puoi mettere in calendario.'}</span>`;
   if (!d.esito) return `<button type="button" class="btn primary" data-act="rivFirma" data-id="${id}">${svg('check', 'i')} Accetto e firmo</button>
     <button type="button" class="btn" data-act="${cons ? 'rivConsEsito' : 'rivPrevEsito'}" data-arg="${cons ? 'variazione' : 'rifiutato'}" data-id="${id}">${cons ? 'Chiedo una variazione' : 'Non accetto'}</button>`;
   const ok = d.esito === 'accettato';
@@ -896,11 +909,13 @@ function sheetFirmaRiv(d) {
 function esitoPrevRiv(d) {
   if (!d || !('esito' in d)) return '';
   if (d.esito) return `<div class="small esitoriv"><span class="chip ${d.esito === 'accettato' ? 'ok' : 'bad'}">${d.esito === 'accettato' ? (d.firma_path ? 'Accettato e firmato' : 'Accettato') : 'Non accettato'}</span>${d.firma_path ? ` <button type="button" class="linkbtn" data-act="rivApriFirmato" data-id="${esc(d.id)}">PDF firmato</button>` : ''}${d.esito_quando ? ' il ' + esc(quandoMod(d.esito_quando)) : ''}${d.esito_nota ? ` · <span class="muted">${esc(corto(d.esito_nota, 120))}</span>` : ''}</div>`;
+  if (!puoFirmare(d)) return '<div class="small muted esitoriv"><span class="chip">In attesa della firma del titolare</span> Quando è firmato lo puoi mettere in calendario.</div>';
   return `<div class="row esitoriv"><button class="btn sm primary" data-act="rivFirmaApri" data-id="${esc(d.id)}" type="button">${svg('check', 'i')} Apri, accetto e firmo</button><button class="btn sm" data-act="rivPrevEsito" data-arg="rifiutato" data-id="${esc(d.id)}" type="button">Non lo accetto</button></div>`;
 }
 /** Sotto un consuntivo nella mia area: «Accetto» / «Chiedo una variazione di prezzo», oppure la risposta già data. */
 function esitoConsRiv(d) {
   if (d.esito) return `<div class="small esitoriv"><span class="chip ${d.esito === 'accettato' ? 'ok' : 'warn'}">${d.esito === 'accettato' ? (d.firma_path ? 'Accettato e firmato' : 'Accettato') : 'Variazione chiesta'}</span>${d.firma_path ? ` <button type="button" class="linkbtn" data-act="rivApriFirmato" data-id="${esc(d.id)}">PDF firmato</button>` : ''}${d.esito_quando ? ' il ' + esc(quandoMod(d.esito_quando)) : ''}${d.esito_nota ? ` · <span class="muted">${esc(corto(d.esito_nota, 120))}</span>` : ''}${d.esito === 'variazione' ? '<div class="muted">L\'installatore corregge il consuntivo e te lo rimanda qui.</div>' : ''}</div>`;
+  if (!puoFirmare(d)) return '<div class="small muted esitoriv">Lo firmano il titolare o l\'amministrazione.</div>';
   return `<div class="row esitoriv"><button class="btn sm primary" data-act="rivFirmaApri" data-id="${esc(d.id)}" type="button">${svg('check', 'i')} Apri, accetto e firmo</button><button class="btn sm" data-act="rivConsEsito" data-arg="variazione" data-id="${esc(d.id)}" type="button">Chiedo una variazione di prezzo</button></div>`;
 }
 function sheetEsitoCons(d, scelta) {
@@ -1106,7 +1121,7 @@ function rRivMieiDoc() {
   const visti = new Set(), M = (RIV.mieiDoc || []).filter(d => { const k = chiaveDoc(d); if (visti.has(k)) return false; visti.add(k); return true; }).map(d => ({ ...d, tipo: tipoDocRiv(d) }));
   // preventivi e consuntivi che aspettano la sua risposta: in cima, da soli; firmati e risposti restano nelle cartelle
   // la variazione chiesta resta qui finché non arriva il consuntivo corretto da firmare
-  const inAttesa = d => (d.kind === 'preventivi' || !!d.consuntivo) && (!d.esito || (d.consuntivo && d.esito === 'variazione')), daFirm = M.filter(inAttesa);
+  const inAttesa = d => puoFirmare(d) && (!d.esito || (d.consuntivo && d.esito === 'variazione')), daFirm = M.filter(inAttesa);
   const tipi = [...new Set(M.map(d => d.tipo))].sort((a, b) => ORD_TIPI(a) - ORD_TIPI(b) || a.localeCompare(b));
   const card0 = d => `<button type="button" class="card docriv" data-act="rivMioDoc" data-id="${esc(d.id)}"><div class="row between"><span class="t">${esc(d.titolo)}</span>${svg('doc', 'i')}</div><div class="small muted">${d.data ? fmtD(d.data, { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' : ''}PDF</div></button>`;
   const card = d => d.kind === 'preventivi' && esitoPrevRiv(d) ? `<div class="docesito">${card0(d)}${esitoPrevRiv(d)}</div>` : d.consuntivo ? `<div class="docesito">${card0(d)}${esitoConsRiv(d)}</div>` : card0(d);
@@ -1125,9 +1140,14 @@ function rRivDocumenti() {
     <div class="meta">${chipScad(x, true)}<span class="small muted">${esc(x.nomeFile || '')}${x.peso ? ' · ' + pesoFile(x.peso) : ''}</span></div>${x.note ? `<div class="small">${esc(x.note)}</div>` : ''}</button>`).join('')
     || `<div class="empty small">Nessun documento disponibile per ora.</div>`}</div>`;
 }
+/** Ruolo dell'accesso del rivenditore: titolare, logistica / commerciale, amministrazione. */
+const profRiv = () => store.st.accesso?.profilo || 'titolare';
+const puoFirmare = d => d?.kind === 'preventivi' ? profRiv() === 'titolare' : d?.consuntivo ? profRiv() !== 'logistica' : false;
+const tabsRiv = () => profRiv() === 'amministrazione' ? [['miei', 'I tuoi documenti'], ['prev', 'Preventivi'], ['listino', 'Listino'], ['doc', 'Documenti azienda']] : [['cal', 'Calendario'], ['prev', 'Preventivo'], ['listino', 'Listino'], ['miei', 'I tuoi documenti'], ['doc', 'Documenti azienda']];
+const tabRiv = () => tabsRiv().some(([k]) => k === UI.rivTab) ? UI.rivTab : tabsRiv()[0][0];
 function rRivTabs() {
-  const t = UI.rivTab || 'cal';
-  return `<div class="seg rivtabs" role="tablist">${[['cal', 'Calendario'], ['prev', 'Preventivo'], ['listino', 'Listino'], ['miei', 'I tuoi documenti'], ['doc', 'Documenti azienda']].map(([k, l]) => `<button type="button" data-act="rivTab" data-arg="${k}" aria-pressed="${t === k}">${l}</button>`).join('')}</div>`;
+  const t = tabRiv();
+  return `<div class="seg rivtabs" role="tablist">${tabsRiv().map(([k, l]) => `<button type="button" data-act="rivTab" data-arg="${k}" aria-pressed="${t === k}">${l}</button>`).join('')}</div>`;
 }
 function rRivListino() {
   if (!RIV.listinoCarico) { caricaListinoRiv(); return `<div class="empty">Caricamento del listino…</div>`; }
@@ -2046,7 +2066,7 @@ function render() {
   if (st.auth === 'out' || st.auth === 'recovery') { $('#main').innerHTML = rAuth(); return; }
 
   if (st.accesso?.cambio_password) { $('#main').innerHTML = rCambioPw(); return; }
-  if (st.ruolo === 'rivenditore') { const t = UI.rivTab || 'cal'; $('#main').innerHTML = rRivTabs() + (t === 'prev' ? rRivPreventivo() : t === 'listino' ? rRivListino() : t === 'doc' ? rRivDocumenti() : t === 'miei' ? rRivMieiDoc() : rRivenditore()) + (t === 'cal' ? '' : `<div class="row between small muted"><span>${esc(st.email)}</span><button class="linkbtn" data-act="logout" type="button">Esci</button></div>`); hydrateFiles($('#main')); hydrateFotoRich($('#main')); return; }
+  if (st.ruolo === 'rivenditore') { const t = tabRiv(); $('#main').innerHTML = rRivTabs() + (t === 'prev' ? rRivPreventivo() : t === 'listino' ? rRivListino() : t === 'doc' ? rRivDocumenti() : t === 'miei' ? rRivMieiDoc() : rRivenditore()) + (t === 'cal' ? '' : `<div class="row between small muted"><span>${esc(st.email)}</span><button class="linkbtn" data-act="logout" type="button">Esci</button></div>`); hydrateFiles($('#main')); hydrateFotoRich($('#main')); return; }
   if (st.ruolo === 'dipendente') { $('#main').innerHTML = rDipendente(); hydrateFiles($('#main')); return; }
   if (st.ruolo === 'nessuno' || st.ruolo === 'sospeso') { $('#main').innerHTML = rSenzaAccesso(); return; }
   if (!GESTORE()) { $('#main').innerHTML = '<div class="empty" style="margin-top:20px">Caricamento…</div>'; return; }
