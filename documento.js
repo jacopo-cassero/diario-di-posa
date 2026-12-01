@@ -93,20 +93,22 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
       y += hg; ir = 0; return;
     }
     const i = ir++;
-    const descr = pdf.wrap(r.descr || 'Voce', 104, 8.8);
+    // lo sconto si vede di più: 2 punti in più e in grassetto
+    const sco = r.voce === 'sconto', fs = sco ? 10.8 : 8.8, lh = sco ? 4.6 : 3.8;
+    const descr = pdf.wrap(r.descr || 'Voce', 104, fs, sco ? 'bold' : 'normal');
     const extra = [];
     if (r.blindato) extra.push(`compresa maggiorazione prodotto blindato ${eur(r.maggBlindato ?? L.maggBlindato)}/pz`);
     if (r.luce) extra.push(`compresa maggiorazione posa in luce ${eur(r.maggLuce ?? L.maggLuce)}/pz`);
     if (r.nota) extra.push(r.nota);
     const extraL = extra.flatMap(e => pdf.wrap(e, 104, 7.2, 'italic'));
-    const h = Math.max(6, 2.4 + descr.length * 3.8 + extraL.length * 3.1 + 0.9);
+    const h = Math.max(sco ? 7 : 6, 2.4 + descr.length * lh + extraL.length * 3.1 + 0.9);
     if (y + h > BOTTOM) { y = nuovaPagina(); intestazione(); }
     if (i % 2) pdf.rect(X0, y, LARG, h, { fill: C.riga });
     pdf.line(X0, y + h, X1, y + h, { color: C.bordo });
     pdf.line(X0, y, X0, y + h, { color: C.bordo }); pdf.line(X1, y, X1, y + h, { color: C.bordo });
-    const by = y + 4.2;
+    const by = y + (sco ? 4.9 : 4.2);
     let ty = by;
-    descr.forEach(l => { pdf.text(col.descr, ty, l, { size: 8.8 }); ty += 3.8; });
+    descr.forEach(l => { pdf.text(col.descr, ty, l, { size: fs, font: sco ? 'bold' : 'normal' }); ty += lh; });
     extraL.forEach(l => { pdf.text(col.descr, ty - 0.7, l, { size: 7.2, font: 'italic', color: C.grigio }); ty += 3.1; });
     const vuoto = r.prezzo === '' || r.prezzo == null;
     const sc = r.voce === 'sconto' || r.voce === 'arrot';
@@ -115,7 +117,7 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
       pdf.text(col.um, by, r.unita === 'corpo' ? 'corpo' : (UNITA[r.unita] || r.unita || ''), { size: 8.2, align: 'center', color: C.grigio });
       pdf.text(col.prezzo, by, vuoto ? 'da concordare' : eur(prezzoUnitario(r, L)), { size: vuoto ? 7.6 : 8.8, align: 'right', color: vuoto ? C.grigio : C.testo, font: vuoto ? 'italic' : 'normal' });
     }
-    pdf.text(col.importo, by, vuoto ? '—' : eur(totaleRiga(r, L)), { size: 8.8, align: 'right', font: 'bold' });
+    pdf.text(col.importo, by, vuoto ? '—' : eur(totaleRiga(r, L)), { size: fs, align: 'right', font: 'bold' });
     y += h;
   });
 
@@ -405,24 +407,25 @@ export function creaRapporto({ r, azienda = AZIENDA_BASE, listino = LISTINO_BASE
     const col = { descr: X0 + 2, qta: prezzi ? X0 + 130 : X1 - 22, um: prezzi ? X0 + 142 : X1 - 10, importo: X1 - 2 };
     const wD = prezzi ? 118 : 140;
     voci.forEach((v, i) => {
-      const descr = pdf.wrap(v.descr || 'Voce', wD, 8.8);
+      const sco = v.voce === 'sconto', fs = sco ? 10.8 : 8.8, lh = sco ? 4.6 : 3.8;
+      const descr = pdf.wrap(v.descr || 'Voce', wD, fs, sco ? 'bold' : 'normal');
       const extra = [];
       if (v.blindato) extra.push('prodotto blindato');
       if (v.luce) extra.push('posa in luce');
       if (v.nota) extra.push(v.nota);
       const extraL = extra.flatMap(e => String(e).split('\n')).flatMap(e => pdf.wrap(e, wD, 7.6, 'italic'));
-      const h = Math.max(6, 2.4 + descr.length * 3.8 + extraL.length * 3.3 + 0.9);
+      const h = Math.max(sco ? 7 : 6, 2.4 + descr.length * lh + extraL.length * 3.3 + 0.9);
       spazio(h);
       if (i % 2) pdf.rect(X0, y, LARG, h, { fill: C.riga });
       pdf.line(X0, y + h, X1, y + h, { color: C.bordo });
-      const by = y + 4.2; let ty = by;
-      descr.forEach(l => { pdf.text(col.descr, ty, l, { size: 8.8 }); ty += 3.8; });
+      const by = y + (sco ? 4.9 : 4.2); let ty = by;
+      descr.forEach(l => { pdf.text(col.descr, ty, l, { size: fs, font: sco ? 'bold' : 'normal' }); ty += lh; });
       extraL.forEach(l => { pdf.text(col.descr + 2, ty - 0.6, l, { size: 7.6, font: 'italic', color: '#444444' }); ty += 3.3; });
       if (!['sconto', 'arrot'].includes(v.voce)) {
         pdf.text(col.qta, by, qtaFmt(v.qta), { size: 8.8, align: 'right' });
         pdf.text(col.um, by, v.unita === 'corpo' ? 'corpo' : (UNITA[v.unita] || v.unita || ''), { size: 8.2, align: 'center', color: C.grigio });
       }
-      if (prezzi) pdf.text(col.importo, by, v.prezzo === '' || v.prezzo == null ? '—' : eur(totaleRiga(v, L)), { size: 8.8, align: 'right', font: 'bold' });
+      if (prezzi) pdf.text(col.importo, by, v.prezzo === '' || v.prezzo == null ? '—' : eur(totaleRiga(v, L)), { size: fs, align: 'right', font: 'bold' });
       y += h;
     });
     if (prezzi) { y += 2; spazio(7); pdf.text(X1 - 2, y + 3.5, `Totale lavori ${eur(T.imponibile)}${T.ivaPct > 0 ? ' + IVA' : ''}`, { size: 9.5, font: 'bold', align: 'right' }); y += 6;
