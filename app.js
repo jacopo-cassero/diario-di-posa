@@ -493,7 +493,7 @@ function notaInstHtml(l) {
 function sheetLavRiv(l, modifica = false) {
   const nome = l.kind === 'lavori' ? 'Posa' : 'Intervento';
   const quando = l.dataFine && l.dataFine > l.data ? `Dal ${fmtD(l.data, { weekday: 'short', day: 'numeric', month: 'short' })} al ${fmtD(l.dataFine, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(l.data, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const ora = testoOrario(l), puo = lavDaFare(l) && RIV.lavModOk !== false;
+  const ora = testoOrario(l), puo = lavDaFare(l) && RIV.lavModOk !== false && !soloGuarda();
   const mappa = l.indirizzo ? `https://maps.google.com/?q=${encodeURIComponent(l.indirizzo)}` : '';
   if (modifica && puo) {
     openSheet(`Correggi ${nome.toLowerCase()}`, `
@@ -517,7 +517,8 @@ function sheetLavRiv(l, modifica = false) {
   openSheet(nome, `
     <div class="stack">
       <div class="meta"><span>${svg('cal', 'i')} ${esc(quando)}${ora ? ' · ' + esc(ora) : ''}</span></div>
-      ${l.forse ? `<div class="notice small"><span class="chip forse">Data in forse</span> <b>Non è ancora sicura.</b> L'installatore ti tiene questa data. Se il lavoro c'è, conferma; ${l.dataForse ? 'se non serve, annullala e il giorno torna libero.' : 'per spostarla o toglierla chiama l\'installatore.'}
+      ${l.forse && soloGuarda() ? '<div class="notice small"><span class="chip forse">Data in forse</span> Non è ancora sicura.</div>' : ''}
+      ${l.forse && !soloGuarda() ? `<div class="notice small"><span class="chip forse">Data in forse</span> <b>Non è ancora sicura.</b> L'installatore ti tiene questa data. Se il lavoro c'è, conferma; ${l.dataForse ? 'se non serve, annullala e il giorno torna libero.' : 'per spostarla o toglierla chiama l\'installatore.'}
         <div class="row" style="margin-top:8px"><button class="btn sm primary" type="button" data-act="rivForse" data-arg="conferma" data-id="${esc(l.id)}" data-kind="${esc(l.kind)}">${svg('check', 'i')} Confermo la data</button>${l.dataForse ? `<button class="btn sm" type="button" data-act="rivForse" data-arg="annulla" data-id="${esc(l.id)}" data-kind="${esc(l.kind)}">Annulla questa data</button>` : ''}</div></div>` : ''}
       <div class="fieldset"><span class="fs-t">Cliente e cantiere</span>
         <div><div class="small muted">Cliente finale</div><b>${esc(l.riferimento || '—')}</b></div>
@@ -530,11 +531,11 @@ function sheetLavRiv(l, modifica = false) {
         ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}</div>` : ''}
       ${notaInstHtml(l)}
       ${l.noteRiv ? `<div class="fieldset"><span class="fs-t">Le tue note per l'installazione</span><div class="small prewrap">${esc(l.noteRiv)}</div></div>` : ''}
-      ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
+      ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' || soloGuarda() ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
       ${(l.sospesi || []).length ? `<div class="sospcard"><b>Da completare</b><ul>${l.sospesi.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
       ${puo && l.stato !== 'annullato' && (l.kind === 'interventi' ? (l.data || '') > TODAY : l.data > TODAY || (l.dataFine || '') > TODAY) ? giornateRivHtml(l) : ''}
       ${puo ? `<button class="btn" data-act="rivLavMod" data-id="${esc(l.id)}" data-arg="${esc(l.kind)}" type="button">${'noteRiv' in l ? 'Correggi cliente, indirizzo, telefono e note' : 'Correggi cliente, indirizzo o telefono'}</button>`
-        : lavDaFare(l) ? '' : '<div class="small muted">Lavoro già fatto: per correzioni chiama l\'installatore.</div>'}
+        : soloGuarda() ? '<div class="small muted">Solo consultazione: le modifiche le fa chi gestisce i cantieri.</div>' : lavDaFare(l) ? '' : '<div class="small muted">Lavoro già fatto: per correzioni chiama l\'installatore.</div>'}
     </div>`, null);
 }
 /** Le giornate del lavoro: cambia le date, stacca un giorno per un altro cantiere, toglie un giorno. */
@@ -599,7 +600,7 @@ function cardMiaPren(p) {
   return `<div class="card"><div class="row between"><span class="t">${p.data_fine > p.data ? `${fmtD(p.data, { day: 'numeric', month: 'short' })} – ${fmtD(p.data_fine, { day: 'numeric', month: 'short' })}` : fmtD(p.data, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span class="chip ${st[0]}">${st[1]}</span></div>
     <div class="small muted">${p.scheda?.forse ? '<span class="chip forse">Data forse</span> ' : ''}${{ posa: 'Posa', intervento: 'Intervento', sopralluogo: 'Sopralluogo' }[p.tipo]} · ${esc(p.cliente || '')} · ${esc(p.indirizzo || '')}</div>
     ${p.risposta ? `<div class="small">Risposta: ${esc(p.risposta)}</div>` : ''}
-    ${p.stato === 'richiesta' ? `<div class="row"><button class="linkbtn small" data-act="rivCambiaPren" data-id="${p.id}" type="button">Cambia le date</button><button class="linkbtn small" data-act="rivAnnulla" data-id="${p.id}" type="button">Annulla la richiesta</button></div>` : ''}</div>`;
+    ${p.stato === 'richiesta' && !soloGuarda() ? `<div class="row"><button class="linkbtn small" data-act="rivCambiaPren" data-id="${p.id}" type="button">Cambia le date</button><button class="linkbtn small" data-act="rivAnnulla" data-id="${p.id}" type="button">Annulla la richiesta</button></div>` : ''}</div>`;
 }
 /** I miei preventivi che posso mettere in calendario: non rifiutati e non ancora prenotati. */
 function prevPrenotabili() {
@@ -1143,7 +1144,8 @@ function rRivDocumenti() {
 /** Ruolo dell'accesso del rivenditore: titolare, logistica / commerciale, amministrazione. */
 const profRiv = () => store.st.accesso?.profilo || 'titolare';
 const puoFirmare = d => d?.kind === 'preventivi' ? profRiv() === 'titolare' : d?.consuntivo ? profRiv() !== 'logistica' : false;
-const tabsRiv = () => profRiv() === 'amministrazione' ? [['miei', 'I tuoi documenti'], ['prev', 'Preventivi'], ['listino', 'Listino'], ['doc', 'Documenti azienda']] : [['cal', 'Calendario'], ['prev', 'Preventivo'], ['listino', 'Listino'], ['miei', 'I tuoi documenti'], ['doc', 'Documenti azienda']];
+const soloGuarda = () => profRiv() === 'amministrazione';   // vede il calendario e i lavori, ma non cambia niente
+const tabsRiv = () => profRiv() === 'amministrazione' ? [['miei', 'I tuoi documenti'], ['cal', 'Calendario'], ['prev', 'Preventivi'], ['listino', 'Listino'], ['doc', 'Documenti azienda']] : [['cal', 'Calendario'], ['prev', 'Preventivo'], ['listino', 'Listino'], ['miei', 'I tuoi documenti'], ['doc', 'Documenti azienda']];
 const tabRiv = () => tabsRiv().some(([k]) => k === UI.rivTab) ? UI.rivTab : tabsRiv()[0][0];
 function rRivTabs() {
   const t = tabRiv();
@@ -1882,6 +1884,7 @@ document.addEventListener('click', async e => {
     case 'rivGiorno': {
       const [s] = statoGiorno(arg);
       if (s === 'lav' && !(RIV.da && !RIV.a)) { sheetGiornoRiv(arg); break; }
+      if (soloGuarda()) { toast(s === 'lib' ? 'Giornata libera · le date le chiede chi gestisce i cantieri' : statoGiorno(arg)[1] || 'Solo consultazione'); break; }
       if (RIV.da && !RIV.a && arg === RIV.da) { RIV.da = ''; render(); break; }
       if (s !== 'lib') { if (s === 'occ') toast('Giornata già occupata'); else if (s === 'chiuso') toast('Giornata non lavorativa'); else if (s === 'mia') toast('Questa giornata è già tua'); else toast(statoGiorno(arg)[1] || 'Non prenotabile'); break; }
       if (!RIV.da || RIV.a || arg < RIV.da) { RIV.da = arg; RIV.a = ''; render(); break; }
