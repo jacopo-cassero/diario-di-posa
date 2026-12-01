@@ -486,7 +486,7 @@ function sheetLavRiv(l, modifica = false) {
   const mappa = l.indirizzo ? `https://maps.google.com/?q=${encodeURIComponent(l.indirizzo)}` : '';
   if (modifica && puo) {
     openSheet(`Correggi ${nome.toLowerCase()}`, `
-      <div class="small muted">${esc(quando)}${ora ? ' · ' + esc(ora) : ''}. Correggi i dati del cliente e le note: l'installatore riceve l'avviso e vede che cosa hai cambiato. Per spostare la data chiamalo.</div>
+      <div class="small muted">${esc(quando)}${ora ? ' · ' + esc(ora) : ''}. Correggi i dati del cliente e le note: l'installatore riceve l'avviso e vede che cosa hai cambiato. Per le date usa «Le giornate» nella scheda.</div>
       ${F('Cliente finale', inp('lr_rif', l.riferimento || '', 'text', 'placeholder="Es. Sig. Rossi"'))}
       ${F('Indirizzo del cantiere', inp('lr_ind', l.indirizzo || '', 'text', 'placeholder="Comune e indirizzo"'))}
       ${F('Telefono del cliente', inp('lr_tel', l.telefono || '', 'tel', 'placeholder="Facoltativo"'))}
@@ -521,9 +521,50 @@ function sheetLavRiv(l, modifica = false) {
       ${l.noteRiv ? `<div class="fieldset"><span class="fs-t">Le tue note per l'installazione</span><div class="small prewrap">${esc(l.noteRiv)}</div></div>` : ''}
       ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
       ${(l.sospesi || []).length ? `<div class="sospcard"><b>Da completare</b><ul>${l.sospesi.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
+      ${puo && l.stato !== 'annullato' && (l.kind === 'interventi' ? (l.data || '') > TODAY : l.data > TODAY || (l.dataFine || '') > TODAY) ? giornateRivHtml(l) : ''}
       ${puo ? `<button class="btn" data-act="rivLavMod" data-id="${esc(l.id)}" data-arg="${esc(l.kind)}" type="button">${'noteRiv' in l ? 'Correggi cliente, indirizzo, telefono e note' : 'Correggi cliente, indirizzo o telefono'}</button>`
         : lavDaFare(l) ? '' : '<div class="small muted">Lavoro già fatto: per correzioni chiama l\'installatore.</div>'}
     </div>`, null);
+}
+/** Le giornate del lavoro: cambia le date, stacca un giorno per un altro cantiere, toglie un giorno. */
+function giornateRivHtml(l) {
+  const multi = l.kind === 'lavori' && l.dataFine && l.dataFine > l.data;
+  const G = multi ? giorniLavorativi(l.data, l.dataFine).filter(g => g > TODAY) : [];
+  const rif = `data-id="${esc(l.id)}" data-kind="${esc(l.kind)}"`;
+  return `<div class="fieldset"><span class="fs-t">Le giornate</span>
+    ${multi ? `<div class="small muted">Ogni giorno lo puoi lasciare qui, usare per un altro cantiere o togliere: non devi cancellare e richiedere la data.</div>
+    <div class="stack">${G.map(g => `<div class="row between giornorow"><span class="small"><b>${esc(fmtD(g, { weekday: 'short', day: 'numeric', month: 'short' }))}</b></span><span class="row"><button type="button" class="btn sm" data-act="rivDividi" ${rif} data-arg="${g}">Altro cantiere</button><button type="button" class="btn sm" data-act="rivTogliG" ${rif} data-arg="${g}">Non serve</button></span></div>`).join('')}</div>` : ''}
+    <button type="button" class="btn sm" data-act="rivCambiaDate" ${rif}>${svg('cal', 'i')} Cambia le date</button>
+  </div>`;
+}
+function sheetCambiaDate({ tipo, id, da, a, intervento = false, titolo = '' }) {
+  const min = piuGiorni(TODAY, store.st.accesso?.preavviso ?? 2);
+  openSheet('Cambia le date', `
+    ${titolo ? `<div class="small"><b>${esc(titolo)}</b></div>` : ''}
+    <div class="small muted">Scegli i giorni nuovi: devono essere liberi. L'installatore riceve l'avviso con le date di prima e quelle nuove.</div>
+    <div class="g2">${F(intervento ? 'Giorno' : 'Dal', inp('cd_da', da >= min ? da : min, 'date', `required min="${min}"`))}${intervento ? '' : F('Al', inp('cd_a', a && a >= min ? a : (da >= min ? da : min), 'date', `min="${min}"`))}</div>`,
+  async fd => {
+    const d1 = String(fd.get('cd_da') || ''), d2 = intervento ? d1 : String(fd.get('cd_a') || '') || d1;
+    if (!d1) throw Object.assign(new Error('d'), { userMsg: 'Scegli il giorno' });
+    if (d2 < d1) throw Object.assign(new Error('d'), { userMsg: 'Il giorno di fine viene prima dell\'inizio' });
+    try { await store.rpc('cambia_date_rivenditore', { tipo, id, da: d1, a: d2 }); }
+    catch (e) { if (/find the function|schema cache|does not exist/i.test(e.message || '')) e.userMsg = 'Non è ancora attivo: avvisa l\'installatore.'; else e.userMsg = e.userMsg || e.message; throw e; }
+    toast('Date cambiate: l\'installatore è avvisato'); await caricaRiv(true);
+  }, { saveLabel: 'Cambia le date' });
+}
+function sheetDividiGiorno(l, g) {
+  openSheet('Altro cantiere', `
+    <div class="small"><b>${esc(fmtD(g, { weekday: 'long', day: 'numeric', month: 'long' }))}</b> esce da «${esc(l.riferimento || 'questa posa')}» e diventa una posa a sé.</div>
+    ${F('Cliente finale del nuovo cantiere *', inp('dv_rif', '', 'text', 'required maxlength="120" placeholder="Es. Sig. Bianchi"'))}
+    ${F('Indirizzo', inp('dv_ind', '', 'text', 'placeholder="Se lo lasci vuoto resta quello di prima"'))}
+    ${F('Telefono del cliente', inp('dv_tel', '', 'tel'))}
+    ${F('Cosa c\'è da fare', `<textarea name="dv_nota" id="f_dv_nota" rows="3" maxlength="2000" placeholder="Es. 2 porte interne da montare"></textarea>`)}`,
+  async fd => {
+    const rif = String(fd.get('dv_rif') || '').trim(); if (!rif) throw Object.assign(new Error('r'), { userMsg: 'Scrivi il cliente del nuovo cantiere' });
+    try { await store.rpc('dividi_giorno_rivenditore', { lavoro: l.id, giorno: g, riferimento: rif, indirizzo: String(fd.get('dv_ind') || '').trim(), telefono: String(fd.get('dv_tel') || '').trim(), nota: String(fd.get('dv_nota') || '').trim() }); }
+    catch (e) { if (/find the function|schema cache|does not exist/i.test(e.message || '')) e.userMsg = 'Non è ancora attivo: avvisa l\'installatore.'; else e.userMsg = e.userMsg || e.message; throw e; }
+    toast('Fatto: quel giorno è un cantiere nuovo'); await caricaRiv(true);
+  }, { saveLabel: 'Crea il cantiere' });
 }
 function listaLavoriRiv() {
   const L = RIV.lavori || []; if (!L.length) return '';
@@ -547,7 +588,7 @@ function cardMiaPren(p) {
   return `<div class="card"><div class="row between"><span class="t">${p.data_fine > p.data ? `${fmtD(p.data, { day: 'numeric', month: 'short' })} – ${fmtD(p.data_fine, { day: 'numeric', month: 'short' })}` : fmtD(p.data, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span class="chip ${st[0]}">${st[1]}</span></div>
     <div class="small muted">${p.scheda?.forse ? '<span class="chip forse">Data forse</span> ' : ''}${{ posa: 'Posa', intervento: 'Intervento', sopralluogo: 'Sopralluogo' }[p.tipo]} · ${esc(p.cliente || '')} · ${esc(p.indirizzo || '')}</div>
     ${p.risposta ? `<div class="small">Risposta: ${esc(p.risposta)}</div>` : ''}
-    ${p.stato === 'richiesta' ? `<button class="linkbtn small" data-act="rivAnnulla" data-id="${p.id}" type="button">Annulla la richiesta</button>` : ''}</div>`;
+    ${p.stato === 'richiesta' ? `<div class="row"><button class="linkbtn small" data-act="rivCambiaPren" data-id="${p.id}" type="button">Cambia le date</button><button class="linkbtn small" data-act="rivAnnulla" data-id="${p.id}" type="button">Annulla la richiesta</button></div>` : ''}</div>`;
 }
 /** I miei preventivi che posso mettere in calendario: non rifiutati e non ancora prenotati. */
 function prevPrenotabili() {
@@ -1831,6 +1872,17 @@ document.addEventListener('click', async e => {
     case 'rivAggiorna': await caricaRiv(true); toast('Calendario aggiornato'); break;
     case 'rivLav': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === arg); if (l) sheetLavRiv(l); break; }
     case 'rivLavMod': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === arg); if (l) sheetLavRiv(l, true); break; }
+    case 'rivCambiaDate': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (l) sheetCambiaDate({ tipo: l.kind, id: l.id, da: l.data, a: l.dataFine || l.data, intervento: l.kind === 'interventi', titolo: l.riferimento || '' }); break; }
+    case 'rivCambiaPren': { const p = (RIV.mie || []).find(x => x.id === id); if (p) sheetCambiaDate({ tipo: 'prenotazione', id: p.id, da: p.data, a: p.data_fine }); break; }
+    case 'rivDividi': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (l) sheetDividiGiorno(l, arg); break; }
+    case 'rivTogliG': {
+      const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (!l) break;
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo'; break; }
+      b.disabled = true;
+      try { await store.rpc('togli_giorno_rivenditore', { lavoro: l.id, giorno: arg }); toast('Giorno tolto: torna libero'); closeSheet(); caricaRiv(true); }
+      catch (e) { b.disabled = false; toast(/find the function|schema cache|does not exist/i.test(e.message || '') ? 'Non è ancora attivo: avvisa l\'installatore' : (e.message || 'Non sono riuscito, riprova')); }
+      break;
+    }
     case 'rivForse': {
       const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (!l) break;
       if (arg === 'annulla' && !b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo per annullare'; break; }
@@ -3610,6 +3662,32 @@ function sheetChiuso(kind, x) {
       <button type="button" class="btn sm ghost" data-act="schedaCompleta" data-arg="${kind}" data-id="${esc(x.id)}">Apri la scheda completa (per correggere)</button>
     </div>`, null);
 }
+/** Posa di più giorni: un giorno diventa un altro cantiere, oppure lo togli (se è in mezzo, i giorni dopo continuano la stessa posa). */
+function giornateTitHtml(l) {
+  if (!l?.dataFine || l.dataFine <= l.data || l.fatto) return '';
+  const G = []; for (let k = l.data; k <= l.dataFine; k = piuGiorni(k, 1)) G.push(k);
+  return `<details class="fieldset"><summary class="fs-t">Le giornate (${G.length})</summary>
+    <div class="small muted">Se un giorno fai un altro cantiere, staccalo qui: non devi cancellare e rifare la posa.</div>
+    <div class="stack">${G.map(g => `<div class="row between giornorow"><span class="small"><b>${esc(fmtD(g, { weekday: 'short', day: 'numeric', month: 'short' }))}</b></span><span class="row"><button type="button" class="btn sm" data-act="titDividi" data-id="${esc(l.id)}" data-arg="${g}">Altro cantiere</button><button type="button" class="btn sm" data-act="titTogliG" data-id="${esc(l.id)}" data-arg="${g}">Togli</button></span></div>`).join('')}</div>
+  </details>`;
+}
+/** Toglie il giorno g dalla posa; restituisce l'id della continuazione se il giorno era in mezzo. */
+function togliGiornoLocale(l, g) {
+  const i = l.data, f = l.dataFine && l.dataFine > i ? l.dataFine : i, og = l.orariGiorni || {};
+  const tra = (a, b) => Object.fromEntries(Object.entries(og).filter(([k]) => k >= a && k <= b));
+  let ni = i, nf = f, cont = null;
+  if (g === i) ni = piuGiorni(i, 1); else if (g === f) nf = piuGiorni(f, -1);
+  else {
+    nf = piuGiorni(g, -1); const ci = piuGiorni(g, 1);
+    const pick = ['cliente', 'clienteId', 'sede', 'riferimento', 'indirizzo', 'telefono', 'oraInizio', 'oraFine', 'tuttoGiorno', 'forse', 'soloFeriali', 'calcolo'];
+    const c = Object.fromEntries(pick.filter(k => l[k] !== undefined).map(k => [k, l[k]]));
+    cont = store.put('lavori', null, { ...c, data: ci, dataFine: f > ci ? f : '', righe: [], orariGiorni: tra(ci, f), parteDi: l.id, note: `Continua la posa iniziata il ${dIt(i)}` });
+  }
+  const d = { ...stripId(l), data: ni, dataFine: nf > ni ? nf : '', orariGiorni: tra(ni, nf) };
+  if (!Object.keys(d.orariGiorni).length) delete d.orariGiorni;
+  store.put('lavori', l.id, d);
+  return cont;
+}
 function sheetLav(l, prefill) {
   if (l && !prefill && cantiereChiuso(l) && UI.schedaCompleta !== l.id) return sheetChiuso('lavori', l);
   const isNew = !l; l = l || { data: UI.day, amm: 'da_cons', calcolo: 'pezzo', ...(prefill || {}) };
@@ -3621,7 +3699,7 @@ function sheetLav(l, prefill) {
   const tariffa = righeOre[0] ? n2(righeOre[0].prezzo) : tariffaOraria();
   const notaVecchia = !l.note && !(l.righe || []).length && l.installato ? l.installato : '';
   openSheet(isNew ? 'Nuova posa' : 'Posa', `
-    ${modRivHtml(l, 'lavori')}${isNew ? '' : dalRivHtml('lavori', l)}${isNew || !GESTORE() ? '' : diarioHtml('lavori', l)}
+    ${modRivHtml(l, 'lavori')}${isNew ? '' : dalRivHtml('lavori', l)}${isNew || !GESTORE() ? '' : giornateTitHtml(l)}${isNew || !GESTORE() ? '' : diarioHtml('lavori', l)}
     ${l.preventivoId && isNew ? `<div class="notice small">Dal preventivo accettato: scegli la data e salva.</div>` : ''}
     ${campoCliente('cliente', 'Cliente', l.cliente, 'placeholder="Nome o impresa"')}
     <div id="sedeBox">${campoSede(l)}</div>
@@ -5205,6 +5283,21 @@ document.addEventListener('click', async e => {
         apriPdfRiv({ id: 'tit' }, { titolo, azioni: false, bytes });
       } catch (err) { console.warn(err); toast('Non sono riuscito a creare il PDF'); }
       break;
+    }
+    case 'titDividi': case 'titTogliG': {
+      const l = S.lavori.find(x => x.id === id); if (!l) break;
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo'; break; }
+      const g = arg, o = l.orariGiorni?.[g];
+      togliGiornoLocale(l, g);
+      if (a === 'titDividi') {
+        const pick = ['cliente', 'clienteId', 'sede', 'indirizzo', 'forse'];
+        const nuovo = { ...Object.fromEntries(pick.filter(k => l[k] !== undefined).map(k => [k, l[k]])), data: g, dataFine: '', soloFeriali: true, calcolo: 'pezzo', righe: [], divisoDa: l.id, riferimento: '',
+          ...(o?.inizio ? { oraInizio: o.inizio } : l.oraInizio ? { oraInizio: l.oraInizio } : {}), ...(o?.fine ? { oraFine: o.fine } : l.oraFine ? { oraFine: l.oraFine } : {}) };
+        const nid = store.put('lavori', null, nuovo);
+        toast(`${dIt(g)} staccato: scrivi il nuovo cantiere`);
+        const x = S.lavori.find(r => r.id === nid); if (x) sheetLav(x); else closeSheet();
+      } else { toast(`${dIt(g)} tolto dalla posa`); const x = S.lavori.find(r => r.id === id); x ? sheetLav(x) : closeSheet(); }
+      render(); break;
     }
     case 'schedaCompleta': { const x = S[arg]?.find(r => r.id === id); if (!x) break; UI.schedaCompleta = id; arg === 'lavori' ? sheetLav(x) : sheetInt(x); break; }
     case 'chiusoFoto': { const x = S[arg]?.find(r => r.id === id); if (!x) break; const L = (x.allegati || []).filter(f => f?.path && eImmagine(f)); apriFoto(L.map(f => ({ path: f.path, nome: f.nome })), +b.dataset.n || 0); break; }
