@@ -1,4 +1,4 @@
-2026-12-01T14:49:50.952Z
+2026-12-01T14:53:09.292Z
 SUPABASE_URL: presente (40 caratteri, inizia con "https://uolc…")
 SUPABASE_SERVICE_ROLE_KEY: presente (41 caratteri, inizia con "sb_…")
 VAPID_PUBLIC_KEY: presente (87 caratteri, inizia con "BHJ…")
@@ -9,5 +9,4 @@ Notifica inviata a un dispositivo Apple
 Notifica inviata a un dispositivo Apple
 Notifica inviata a un dispositivo Apple
 Lavori modificati dai rivenditori: 1 avviso
-Rivenditore avvisato: consuntivo da firmare
 Niente da mandare adesso per un utente
