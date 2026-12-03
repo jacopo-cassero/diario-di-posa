@@ -2070,7 +2070,8 @@ function render() {
   if (st.auth === 'out' || st.auth === 'recovery') { $('#main').innerHTML = rAuth(); return; }
 
   if (st.accesso?.cambio_password) { $('#main').innerHTML = rCambioPw(); return; }
-  if (st.ruolo === 'rivenditore') { const t = tabRiv(); $('#main').innerHTML = rRivTabs() + (t === 'prev' ? rRivPreventivo() : t === 'listino' ? rRivListino() : t === 'doc' ? rRivDocumenti() : t === 'miei' ? rRivMieiDoc() : rRivenditore()) + (t === 'cal' ? '' : `<div class="row between small muted"><span>${esc(st.email)}</span><button class="linkbtn" data-act="logout" type="button">Esci</button></div>`); hydrateFiles($('#main')); hydrateFotoRich($('#main')); return; }
+  if (st.ruolo === 'rivenditore' || st.ruolo === 'dipendente') avviaPushAuto();
+  if (st.ruolo === 'rivenditore') { const t = tabRiv(); $('#main').innerHTML = bannerPushRiv() + rRivTabs() + (t === 'prev' ? rRivPreventivo() : t === 'listino' ? rRivListino() : t === 'doc' ? rRivDocumenti() : t === 'miei' ? rRivMieiDoc() : rRivenditore()) + (t === 'cal' ? '' : `<div class="row between small muted"><span>${esc(st.email)}</span><button class="linkbtn" data-act="logout" type="button">Esci</button></div>`); hydrateFiles($('#main')); hydrateFotoRich($('#main')); return; }
   if (st.ruolo === 'dipendente') { $('#main').innerHTML = rDipendente(); hydrateFiles($('#main')); return; }
   if (st.ruolo === 'nessuno' || st.ruolo === 'sospeso') { $('#main').innerHTML = rSenzaAccesso(); return; }
   if (!GESTORE()) { $('#main').innerHTML = '<div class="empty" style="margin-top:20px">Caricamento…</div>'; return; }
@@ -3534,6 +3535,37 @@ function rSet() {
   <section class="stack"><h3>Account</h3><div class="panel row between">
     ${store.st.mode === 'demo' ? '<span class="small muted">Modalità prova, senza account.</span>' : `<span class="small">Collegato come <b>${esc(store.st.email)}</b>${store.st.lastSync ? `<br><span class="muted">Ultima sincronizzazione ${store.st.lastSync.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}</span><button class="btn sm" data-act="logout" type="button">Esci</button>`}
   </div></section>`;
+}
+/* Notifiche dei rivenditori (e dei dipendenti) senza tasto «Attiva»: se il telefono le ha già permesse si iscrive da solo;
+   se non ha ancora deciso, la richiesta del telefono compare al primo tocco nell'app (il permesso lo può dare solo la persona). */
+let pushAutoFatto = false;
+async function iscriviPush(chiedi) {
+  try {
+    let perm = Notification.permission;
+    if (perm === 'default' && chiedi) perm = await Notification.requestPermission();
+    if (perm !== 'granted') { render(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const raw = atob(CFG.vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - CFG.vapidPublicKey.length % 4) % 4));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
+    }
+    await store.savePush(sub);
+    if (chiedi) toast('Notifiche attive: ti avviso dei documenti da firmare e delle date');
+  } catch (e) { console.warn('notifiche', e); }
+}
+function avviaPushAuto() {
+  if (pushAutoFatto || GESTORE() || store.st.mode === 'demo' || !navigator.onLine) return;
+  const ps = pushState(); if (ps !== 'granted' && ps !== 'default') return;
+  pushAutoFatto = true;
+  if (ps === 'granted') iscriviPush(false);
+  else document.addEventListener('pointerup', () => iscriviPush(true), { once: true, capture: true });
+}
+/** Solo quando le notifiche non possono arrivare: su iPhone senza l'app nella schermata Home, o bloccate. */
+function bannerPushRiv() {
+  const ps = pushState(); let via = false; try { via = localStorage.getItem('ddp:bannerPush') === ps; } catch {}
+  if (via || !['install', 'denied'].includes(ps)) return '';
+  return `<div class="notice small row between" id="bannerPush"><span>${ps === 'install' ? '<b>Per ricevere avvisi e promemoria</b> aggiungi l\'app alla schermata Home: in Safari tocca <b>Condividi › Aggiungi alla schermata Home</b>, poi apri l\'app da lì.' : '<b>Le notifiche sono bloccate</b> su questo dispositivo: riattivale dalle impostazioni del telefono o del browser per ricevere avvisi e promemoria.'}</span><button type="button" class="linkbtn" data-act="bannerPushVia" data-arg="${ps}">Ok</button></div>`;
 }
 async function pushOn() {
   try {
@@ -5557,6 +5589,7 @@ document.addEventListener('click', async e => {
       store.drop('cfg', 'listino'); closeSheet(); render(); toast('Listino 2027 ripristinato'); break;
     case 'unseed': unseed(); render(); break;
     case 'pushOn': pushOn(); break;
+    case 'bannerPushVia': try { localStorage.setItem('ddp:bannerPush', arg); } catch {} $('#bannerPush')?.remove(); break;
     case 'logout': await store.logout(); UI.tab = 'oggi'; UI.authView = 'login'; Object.assign(RIV, { carico: false, mie: [], da: '', a: '', listino: null, listinoCarico: false, prev: null }); UI.rivTab = 'cal'; RIV.occ.clear(); RIV.mesiCaricati.clear(); Object.assign(DIP, { carico: false, lavori: [], moduli: [] }); Object.assign(ACC, { ok: null, t: 0, membri: [], richieste: [], pren: [] }); render(); break;
   }
 });

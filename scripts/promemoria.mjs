@@ -176,17 +176,37 @@ for (const q of cambiPrev || []) {
 }
 
 // Preventivi e consuntivi messi nella sua cartella da firmare (anche quello corretto dopo una variazione): un avviso per ogni invio.
+// a chi può firmarlo (titolare per i preventivi, titolare e amministrazione per i consuntivi); se lo script dei ruoli non c'è, al rivenditore della cartella
+async function destinatariDoc(d) {
+  let dest = null;
+  try { const r = await fetch(base + '/rpc/destinatari_documento', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ documento: d.id }) }); if (r.ok) dest = (await r.json()).map(x => typeof x === 'string' ? x : x?.destinatari_documento).filter(Boolean); } catch {}
+  return [...new Set(dest?.length ? dest : [d.rivenditore])];
+}
 const daFirmare = await leggiSeEsiste('/documenti_cliente?esito=is.null&select=id,rivenditore,titolo,kind,consuntivo,creato,avviso_riv');
 const firmaDoc = d => String(new Date(d.creato).getTime());   // ogni nuovo invio cambia «creato»
 for (const d of (daFirmare || []).filter(d => (d.kind === 'preventivi' || d.consuntivo) && d.creato && d.avviso_riv !== firmaDoc(d))) {
   const cons = !!d.consuntivo, rimandato = !!d.avviso_riv;
   const title = cons ? (rimandato ? 'Consuntivo corretto da firmare' : 'Consuntivo da firmare') : (rimandato ? 'Preventivo aggiornato da firmare' : 'Preventivo da firmare');
-  // a chi può firmarlo (titolare per i preventivi, titolare e amministrazione per i consuntivi); se lo script dei ruoli non c'è, al rivenditore della cartella
-  let dest = null;
-  try { const r = await fetch(base + '/rpc/destinatari_documento', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ documento: d.id }) }); if (r.ok) dest = (await r.json()).map(x => typeof x === 'string' ? x : x?.destinatari_documento).filter(Boolean); } catch {}
-  for (const uid of new Set(dest?.length ? dest : [d.rivenditore])) await manda(uid, JSON.stringify({ title, body: `${d.titolo || ''}\nLo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `doc-${d.id}` }));
+  for (const uid of await destinatariDoc(d)) await manda(uid, JSON.stringify({ title, body: `${d.titolo || ''}\nLo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `doc-${d.id}` }));
   await segnaAvvisoRiv('documenti_cliente', d.id, firmaDoc(d));
   scrivi(`Rivenditore avvisato: ${title.toLowerCase()}`);
+}
+
+// Promemoria: ancora da firmare dopo 5 giorni lavorativi dall'invio (o dall'ultimo promemoria). Solo dal lunedì al venerdì, 8–19.
+const giornoRoma = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(t);   // AAAA-MM-GG
+const lavorativiDopo = (da, a) => { let n = 0; const d = new Date(da + 'T12:00:00Z'), fine = new Date(a + 'T12:00:00Z'); for (d.setUTCDate(d.getUTCDate() + 1); d <= fine; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) n++; return n; };
+const oggiR = giornoRoma(new Date()), dowR = new Date(oggiR + 'T12:00:00Z').getUTCDay();
+if (dowR % 6 && ora >= 8 && ora < 19) {
+  const attesa = await leggiSeEsiste('/documenti_cliente?esito=is.null&select=id,rivenditore,titolo,kind,consuntivo,creato,promemoria_riv');
+  for (const d of (attesa || []).filter(d => (d.kind === 'preventivi' || d.consuntivo) && d.creato)) {
+    const base0 = giornoRoma(new Date(d.promemoria_riv || d.creato));
+    if (lavorativiDopo(base0, oggiR) < 5) continue;
+    const cons = !!d.consuntivo, giorni = lavorativiDopo(giornoRoma(new Date(d.creato)), oggiR);
+    const title = cons ? 'Promemoria: consuntivo da firmare' : 'Promemoria: preventivo da guardare e firmare';
+    for (const uid of await destinatariDoc(d)) await manda(uid, JSON.stringify({ title, body: `${d.titolo || ''}\nTe l'ho mandato ${giorni} giorni lavorativi fa: lo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `prom-${d.id}` }));
+    await fetch(`${base}/documenti_cliente?id=eq.${d.id}`, { method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ promemoria_riv: new Date().toISOString() }) }).catch(() => {});
+    scrivi(`Promemoria firma mandato (${cons ? 'consuntivo' : 'preventivo'})`);
+  }
 }
 
 // rivenditori e dipendenti ricevono solo gli avvisi che li riguardano, non i promemoria del titolare
