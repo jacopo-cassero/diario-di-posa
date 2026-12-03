@@ -2046,6 +2046,7 @@ function togliPrevDalleCartelle() {
 }
 function render() {
   try { abbinaPrevPerRiferimento(); } catch (e) { console.warn(e); }
+  try { fatturaPreventivati(); } catch (e) { console.warn(e); }
   try { interventiDaPreventivi(); } catch (e) { console.warn(e); }
   try { togliPrevDalleCartelle(); } catch (e) { console.warn(e); }
   TODAY = oggi();
@@ -2386,6 +2387,23 @@ function datiDaPrev(p) {
 /** Posa o intervento già in calendario con lo stesso riferimento (e cliente) di un preventivo accettato e libero: li collego da solo.
  *  Solo se l'abbinamento è sicuro (un preventivo ↔ un lavoro). Le voci del preventivo entrano nel lavoro solo se il lavoro non ne ha. */
 let abbinando = false, abbinaFatto = '';
+/** Cantiere fatto da un preventivo accettato: il prezzo è già accettato, quindi niente consuntivo da fare, va subito «Da fatturare».
+ *  Una volta sola per cantiere (segno ammDaPrev): se poi lo riporti indietro con «Stato», resta dove lo metti tu. */
+let fatturando = false;
+function fatturaPreventivati() {
+  if (fatturando || !GESTORE()) return;
+  if (store.st.mode !== 'demo' && (!store.st.lastSync || store.st.syncing || !store.st.online || store.pending())) return;
+  const acc = new Set(S.preventivi.filter(p => p.stato === 'accettato').map(p => p.id));
+  if (!acc.size) return;
+  const finito = (k, x) => k === 'interventi' ? x.stato === 'completato' : !x.forse && (x.dataFine && x.dataFine > x.data ? x.dataFine : x.data) <= TODAY;
+  const da = [...S.lavori.map(x => ['lavori', x]), ...S.interventi.map(x => ['interventi', x])]
+    .filter(([k, x]) => x.preventivoId && acc.has(x.preventivoId) && !x.ammDaPrev && !x.gruppoCons?.id && (x.amm || 'da_cons') === 'da_cons' && x.data && finito(k, x));
+  if (!da.length) return;
+  fatturando = true;
+  try { for (const [k, x] of da) store.put(k, x.id, { ...stripId(x), amm: 'cons', ammDaPrev: TODAY }); }
+  catch (e) { console.warn(e); } finally { fatturando = false; }
+  toast(da.length === 1 ? `«${rifDi(da[0][1]) || 'Cantiere'}» era preventivato: è già in Da fatturare` : `${da.length} cantieri preventivati: sono già in Da fatturare`);
+}
 function abbinaPrevPerRiferimento() {
   if (abbinando || !GESTORE()) return;
   if (store.st.mode !== 'demo' && (!store.st.lastSync || store.st.syncing || !store.st.online || store.pending())) return;
