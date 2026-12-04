@@ -4,6 +4,7 @@ import { creaDocumento, docDaLavoro, creaListino, creaRapporto } from './documen
 import { MODELLI_BASE, TIPI_CAMPO, creaModulo, MODELLI_UFFICIALI, campiUfficiali, creaModuloUfficiale } from './moduli.js';
 import { POSIZIONI } from './moduli-posizioni.js';
 import { creaCalendario } from './calendario-ics.js';
+import { testoPdf, leggiListino, confronta } from './listino-import.js';
 import { createStore } from './store.js';
 
 /* ---------- utilità ---------- */
@@ -72,7 +73,7 @@ const UI = { tab: 'oggi', month: TODAY.slice(0, 7), day: TODAY, intFilter: 'aper
 const TABS = [['oggi', 'Oggi', 'clock'], ['cal', 'Calendario', 'cal'], ['int', 'Interventi', 'int'], ['prev', 'Preventivi', 'prev'], ['pose', 'Pose', 'win'], ['cons', 'Consuntivi', 'conti'], ['richieste', 'Richieste', 'bell']];
 function readHash() {
   const h = location.hash.slice(1);
-  if (TABS.some(t => t[0] === h) || ['set', 'cantieri', 'moduli', 'accessi', 'documenti', 'rapportiriv', 'an', 'van', 'cli'].includes(h)) UI.tab = h;
+  if (TABS.some(t => t[0] === h) || ['set', 'listino', 'cantieri', 'moduli', 'accessi', 'documenti', 'rapportiriv', 'an', 'van', 'cli'].includes(h)) UI.tab = h;
   if (h === 'fatture' || h === 'conti') UI.tab = 'cons';
   if (h === 'magazzino') { UI.tab = 'an'; }
 }
@@ -220,10 +221,7 @@ function rAccessi() {
       <div class="row"><button class="btn sm primary" data-act="accCondividi" type="button">Condividi link</button><button class="btn sm" data-act="accCopia" type="button">Copia</button><button class="btn sm" data-act="accLinkNuovo" type="button">Cambia link</button><button class="btn sm" data-act="accChiudi" type="button">Chiudi richieste</button></div>`
     : `<div class="small muted">Crea un link da mandare a rivenditori, dipendenti e soci: aprendolo possono installare l'app e chiederti l'accesso.</div><div class="row"><button class="btn sm primary" data-act="accApri" type="button">Crea il link</button></div>`}
     <div class="g2">${F('Preavviso minimo per le prenotazioni', selN('accPre', [[1, '1 giorno'], [2, '2 giorni'], [3, '3 giorni'], [5, '5 giorni'], [7, '1 settimana'], [14, '2 settimane']], a.preavviso ?? 2))}${F('I rivenditori vedono', selN('accMesi', [[1, '1 mese avanti'], [2, '2 mesi avanti'], [3, '3 mesi avanti'], [4, '4 mesi avanti'], [6, '6 mesi avanti'], [12, '1 anno avanti']], a.mesi ?? 4))}</div>
-    ${tog('accListino', 'I rivenditori vedono il listino', a.listino !== false, 'lo consultano e lo scaricano in PDF; serve anche per la stima dei preventivi')}
-    <div class="fieldset"><span class="fs-t">Listino in PDF da scaricare</span>
-      <div class="small muted">${a.listinoPdf ? `Stanno scaricando il tuo PDF, caricato il ${fmtD(a.listinoPdf)}.` : 'Ora scaricano il listino creato dall\'app. Carica il tuo PDF per far scaricare quello.'}</div>
-      <div class="row"><button class="btn sm" data-act="listinoPdf" type="button">${svg('doc', 'i')} Vedi</button><label class="btn sm primary">${a.listinoPdf ? 'Sostituisci il PDF' : 'Carica il tuo PDF'}<input type="file" id="listinoPdfIn" accept="application/pdf,.pdf" hidden></label>${a.listinoPdf ? '<button class="btn sm" data-act="listinoPdfTogli" type="button">Togli</button>' : ''}</div></div>
+    <div class="small muted">Il listino che vedono i rivenditori si gestisce dalla pagina <button class="linkbtn" data-act="menuGo" data-arg="listino" type="button">Listino</button>.</div>
   </section>
 `;
 }
@@ -1588,6 +1586,97 @@ async function pdfListino(listino, azienda, nome) {
   const bytes = creaListino({ listino, azienda, immagini: IMG });
   mostraPdf(bytes, nome, 'Listino', null);
 }
+/* ---------- pagina Listino: lo vedi e carichi quello aggiornato; l'app ne prende prezzi e condizioni ---------- */
+function rListino() {
+  const L = LIST(), a = S.impostazioni?.accessi || {}, az = AZ(), agg = S.listino?.caricato, prec = S.listinoPrec;
+  const gruppi = [...new Set(L.voci.map(v => v.gruppo || 'Altre voci'))];
+  const prezzo = v => v.prezzo == null ? '<span class="muted">da concordare</span>' : `${eur(v.prezzo)}${v.unita === 'ora' ? '/ora' : ''}`;
+  const stato = agg ? `Prezzi e condizioni presi dal tuo PDF caricato il <b>${fmtD(agg.data)}</b>.`
+    : a.listinoPdf ? `Il tuo PDF è caricato dal ${fmtD(a.listinoPdf)}, ma i prezzi dell'app non sono stati presi da lì: caricalo di nuovo per allinearli.`
+    : 'Carica il PDF del tuo listino: l\'app ne prende prezzi, maggiorazioni e termini e condizioni.';
+  return `<div class="row between"><h2>Listino ${esc(L.anno || '')}</h2></div>
+  <section class="panel stack">
+    <div class="small">${stato}</div>
+    <div class="row"><button class="btn" data-act="listinoVedi" type="button">${svg('doc', 'i')} Vedi il listino</button><label class="btn primary">Carica listino aggiornato<input type="file" id="listinoIn" accept="application/pdf,.pdf" hidden></label></div>
+    <div class="small muted">Prima di cambiare qualcosa ti mostro cosa ho letto: prezzi cambiati, voci nuove e voci tolte. I preventivi e i lavori già salvati non cambiano.</div>
+    ${prec?.data ? `<div><button class="linkbtn small" data-act="listinoIndietro" type="button">Torna al listino di prima (quello in uso fino al ${fmtD(prec.data)})</button></div>` : ''}
+  </section>
+  <section class="panel stack small"><b>Dove lo uso</b>
+    <div>• <b>Preventivi, pose e interventi</b>: prezzi delle voci e maggiorazioni (blindati +${eur(L.maggBlindato)}/pz, posa in luce +${eur(L.maggLuce)}/pz, urgenza +${num(L.urgenzaPct)}%).</div>
+    <div>• <b>Rivenditori</b>: vedono questi prezzi, li usano per chiederti i preventivi e scaricano il tuo PDF.</div>
+    <div>• <b>Preventivi in PDF</b>: termini e condizioni e l'avviso sugli imprevisti.</div>
+    ${tog('accListino', 'I rivenditori vedono il listino', a.listino !== false, 'se lo spegni non lo vedono e non lo scaricano')}
+    ${F('Trasferta € al km (non è nel PDF: la scrivi qui)', inp('euroKmPag', euroKm(), 'number'))}
+  </section>
+  <details class="panel"><summary><b>Prezzi che usa l'app</b> · ${L.voci.length} voci</summary>
+    ${gruppi.map(g => `<div class="small" style="margin-top:10px"><b>${esc(g)}</b>${L.voci.filter(v => (v.gruppo || 'Altre voci') === g).map(v => `<div class="row between" style="border-bottom:1px solid var(--line);padding:4px 0"><span>${esc(v.nome)}${v.variante ? ` <span class="muted">· ${esc(v.variante)}</span>` : ''}${v.magg ? ` <span class="muted">(${v.magg === 'blindato' ? 'blindati' : 'in luce'} +${eur(v.magg === 'blindato' ? L.maggBlindato : L.maggLuce)})</span>` : ''}</span><span class="num">${prezzo(v)}</span></div>`).join('')}</div>`).join('')}
+  </details>
+  <details class="panel"><summary><b>Termini e condizioni nei documenti</b></summary>
+    <div class="small" style="white-space:pre-wrap;margin-top:8px">${esc(az.condizioni || '')}</div>
+    ${az.notaImprevisti ? `<div class="small" style="margin-top:8px"><b>Avviso imprevisti:</b> ${esc(az.notaImprevisti)}</div>` : ''}
+  </details>`;
+}
+async function importaListino(f) {
+  if (!/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) { toast('Scegli il PDF del listino'); return; }
+  toast('Leggo il listino…');
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let letto = null;
+  try { letto = leggiListino(await testoPdf(await pdfjs(), bytes.slice())); } catch (e) { console.warn(e); }
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  if (!letto || letto.voci.length < 3) {
+    openSheet('Listino', `<div class="notice">Da questo PDF non riesco a leggere i prezzi. Può succedere se è una foto o una scansione: esportalo da Pages come PDF.</div>
+      <div class="small">Se vuoi, lo carico lo stesso solo da far vedere e scaricare ai rivenditori: i prezzi e le condizioni dell'app restano quelli di adesso.</div>`,
+    async () => { await salvaPdfListino(blob); toast('PDF caricato'); }, { saveLabel: 'Carica solo il PDF' });
+    return;
+  }
+  const att = LIST(), az = AZ(), d = confronta(att, letto);
+  const condNuove = letto.condizioni && letto.condizioni !== az.condizioni, impNuova = letto.notaImprevisti && letto.notaImprevisti !== az.notaImprevisti;
+  const nomeV = v => `${esc(v.nome)}${v.variante ? ` <span class="muted">· ${esc(v.variante)}</span>` : ''}`;
+  const pz = (p, u) => p == null ? 'da concordare' : eur(p) + (u === 'ora' ? '/ora' : '');
+  const blocco = (t, righe) => righe.length ? `<div class="fieldset"><span class="fs-t">${t}</span>${righe.map(r => `<div class="row between small" style="padding:3px 0">${r}</div>`).join('')}</div>` : '';
+  const niente = !d.cambiati.length && !d.nuove.length && !d.tolte.length && !d.altro.length && !condNuove && !impNuova;
+  openSheet(`Listino ${letto.anno || ''}`.trim(), `
+    <div class="small">Ho letto <b>${letto.voci.length} voci</b>${letto.condizioni ? ` e <b>${letto.condizioni.split('\n\n').length} punti</b> di termini e condizioni` : ''}.</div>
+    ${niente ? '<div class="notice small">Prezzi e condizioni sono uguali a quelli che usi già. Carico comunque il PDF, così i rivenditori scaricano questo.</div>' : ''}
+    ${blocco('Prezzi cambiati', d.cambiati.map(c => `<span>${nomeV(c.voce)}</span><span class="num">${pz(c.prima, c.voce.unita)} → <b>${pz(c.voce.prezzo, c.voce.unita)}</b></span>`))}
+    ${blocco('Voci nuove', d.nuove.map(v => `<span>${nomeV(v)} <span class="muted">(${esc(v.gruppo)})</span></span><span class="num">${pz(v.prezzo, v.unita)}</span>`))}
+    ${blocco('Voci che non ci sono più (le tolgo dal listino)', d.tolte.map(v => `<span>${nomeV(v)}</span><span class="num muted">${pz(v.prezzo, v.unita)}</span>`))}
+    ${blocco('Maggiorazioni e anno', d.altro.map(x => `<span>${x.l}</span><span class="num">${x.prima ?? '–'}${x.suf} → <b>${x.dopo}${x.suf}</b></span>`))}
+    ${letto.ignorate.length ? blocco('Righe con un prezzo che non ho capito (non le uso)', letto.ignorate.map(t => `<span>${esc(t)}</span>`)) : ''}
+    ${condNuove ? `<details class="fieldset"><summary><b>Termini e condizioni nuovi</b> · vanno nei preventivi in PDF</summary><div class="small" style="white-space:pre-wrap;margin-top:6px">${esc(letto.condizioni)}</div></details>` : ''}
+    ${impNuova ? `<div class="small"><b>Avviso imprevisti:</b> ${esc(letto.notaImprevisti)}</div>` : ''}
+    <details class="small"><summary>Vedi tutte le voci lette</summary>${letto.voci.map(v => `<div class="row between" style="padding:2px 0"><span>${nomeV(v)}</span><span class="num">${pz(v.prezzo, v.unita)}</span></div>`).join('')}</details>
+    <div class="small muted">I preventivi e i lavori già salvati non cambiano. Se qualcosa non torna, dalla pagina Listino puoi tornare a quello di prima.</div>`,
+  async () => {
+    await salvaPdfListino(blob, true);
+    store.put('cfg', 'listinoPrec', { data: TODAY, listino: S.listino ? { ...S.listino } : null, condizioni: az.condizioni, notaImprevisti: az.notaImprevisti });
+    store.put('cfg', 'listino', { ...d.listino, caricato: { data: TODAY, nome: f.name } });
+    store.put('cfg', 'azienda', { ...az, ...(letto.condizioni ? { condizioni: letto.condizioni } : {}), ...(letto.notaImprevisti ? { notaImprevisti: letto.notaImprevisti } : {}) });
+    toast('Listino aggiornato in tutta l\'app');
+  }, { saveLabel: 'Usa questo listino' });
+}
+/** Carica il PDF che vedono e scaricano tutti; con copia=true tiene da parte quello di prima. */
+async function salvaPdfListino(blob, copia = false) {
+  if (store.st.mode === 'demo') return;
+  const acc = S.impostazioni?.accessi || {};
+  if (copia && acc.listinoPdf) { try { await store.caricaFisso('listino-precedente.pdf', new Blob([await bytesDi(`${store.owner()}/listino-rivenditori.pdf`)], { type: 'application/pdf' })); } catch (e) { console.warn(e); } }
+  try { await store.caricaFisso('listino-rivenditori.pdf', blob); }
+  catch (e) { throw Object.assign(new Error('pdf'), { userMsg: 'Non sono riuscito a caricare il PDF: controlla la rete e riprova. Non ho cambiato niente.' }); }
+  salvaImp({ accessi: { ...acc, listinoPdf: TODAY, listinoPdfPrec: copia && acc.listinoPdf ? acc.listinoPdf : acc.listinoPdfPrec || '' } });
+}
+async function listinoIndietro(b) {
+  const p = S.listinoPrec; if (!p) return;
+  if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo: rimetto prezzi, condizioni e PDF di prima'; return; }
+  const acc = S.impostazioni?.accessi || {};
+  if (store.st.mode !== 'demo' && acc.listinoPdfPrec) {
+    try { await store.caricaFisso('listino-rivenditori.pdf', new Blob([await bytesDi(`${store.owner()}/listino-precedente.pdf`)], { type: 'application/pdf' })); salvaImp({ accessi: { ...acc, listinoPdf: acc.listinoPdfPrec, listinoPdfPrec: '' } }); }
+    catch (e) { console.warn(e); toast('Non sono riuscito a rimettere il PDF di prima: riprova con la rete'); return; }
+  }
+  if (p.listino) store.put('cfg', 'listino', p.listino); else store.drop('cfg', 'listino');
+  store.put('cfg', 'azienda', { ...AZ(), condizioni: p.condizioni, notaImprevisti: p.notaImprevisti });
+  store.drop('cfg', 'listinoPrec');
+  toast('Rimesso il listino di prima'); render();
+}
 // richieste di preventivo lato titolare
 const ACC_PREV = { L: [], ok: null };
 async function caricaRichiestePrev() {
@@ -1681,6 +1770,8 @@ document.addEventListener('change', e => {
   if (t.name === 'rv_piano' || t.name === 'rv_asc') { const tiro = $('#f_rv_tiro'); if (tiro && !tiro.dataset.toccato) { const p = $('#f_rv_piano').value, a = $('#f_rv_asc').value; tiro.checked = p !== 'Piano terra' && a !== 'Sì'; } aggiornaStimaRiv(); }
   if (t.name === 'rv_tiro') { t.dataset.toccato = '1'; aggiornaStimaRiv(); }
   if (t.closest && t.closest('#rvRighe')) aggiornaStimaRiv();
+  if (t.id === 'listinoIn') { const f = t.files && t.files[0]; t.value = ''; if (f) importaListino(f); }
+  if (t.id === 'f_euroKmPag') { const v = n2(t.value); store.put('cfg', 'listino', { ...LIST(), euroKm: v }); toast('Trasferta salvata'); }
   if (t.id === 'listinoPdfIn') { const f = t.files && t.files[0]; t.value = ''; if (f) caricaListinoPdf(f); }
   if (t.id === 'rvFotoIn') { const fs = [...(t.files || [])]; t.value = ''; if (fs.length) aggiungiRvFoto(fs); }
   if (t.id === 'pDocIn') { const fs = docTroppoGrandi([...(t.files || [])]); t.value = ''; pDocs.push(...fs.slice(0, MAX_DOC_CANT - pDocs.length)); disegnaPDocs(); }
@@ -2078,7 +2169,7 @@ function render() {
   let h = '';
   if (st.mode === 'demo') h += `<div class="notice">Modalità prova: i dati restano solo su questo dispositivo. Dopo il collegamento al database si sincronizzano su tutti i tuoi dispositivi.</div>`;
   if (st.error) h += `<div class="notice">${esc(st.error)}</div>`;
-  h += ({ oggi: rOggi, cal: rCal, int: rInt, pose: rPose, prev: rPrev, cli: rClienti, cantieri: rCantieri, moduli: rModuli, accessi: rAccessi, richieste: rRichieste, documenti: rDocumenti, rapportiriv: rRapportiRiv, cons: rCons, van: rVan, an: rAn, set: rSet })[UI.tab]();
+  h += ({ oggi: rOggi, cal: rCal, int: rInt, pose: rPose, prev: rPrev, cli: rClienti, cantieri: rCantieri, moduli: rModuli, accessi: rAccessi, richieste: rRichieste, documenti: rDocumenti, rapportiriv: rRapportiRiv, cons: rCons, van: rVan, an: rAn, set: rSet, listino: rListino })[UI.tab]();
   $('#main').innerHTML = h;
   hydrateFiles($('#main')); hydrateFotoRich($('#main')); hydrateFileCant($('#main')); if (UI.tab === "set") caricaBackup();
   if (UI.tab === 'oggi') vaiAlCantiere();
@@ -3259,7 +3350,7 @@ function menuHtml() {
   <div class="tape" aria-hidden="true"></div>
   <div class="dr-sec">Sezioni</div>
   ${item('menuGo', 'cli', 'cli', 'Clienti', 'rubrica con lo storico di ogni cliente', UI.tab === 'cli')}
-  ${item('listinoVedi', '', 'prev', 'Listino in PDF', 'per trovare subito un prezzo')}
+  ${item('menuGo', 'listino', 'prev', 'Listino', 'vedilo o carica quello aggiornato', UI.tab === 'listino')}
   ${item('menuGo', 'moduli', 'clip2', 'Moduli', 'compilati, divisi per modulo e rivenditore', UI.tab === 'moduli')}
   ${item('menuGo', 'an', 'an', 'Analisi', 'statistiche di lavoro e materiale', UI.tab === 'an')}
   ${item('menuGo', 'van', 'van', 'Furgone', 'scadenze e chilometri', UI.tab === 'van')}
@@ -3269,8 +3360,7 @@ function menuHtml() {
   <div class="dr-sec">Impostazioni <span class="dr-note">uguali su tutti i tuoi dispositivi</span></div>
   ${item('setNotifiche', '', 'bell', 'Notifiche e promemoria', [N.mattino ? `mattino ${N.oraMattino}:00` : '', N.sera ? `sera ${N.oraSera}:00` : ''].filter(Boolean).join(' · ') || 'disattivate')}
   ${item('setGiornata', '', 'clock', 'Giornata e orari', `${G.inizio}–${G.fine} · ${descrGiorni(G.giorni)} · ${num(oreGiornata(G))} ore`)}
-  ${item('editListino', '', 'prev', 'Listino prezzi', `${LIST().voci.length} voci · trasferta ${eur(euroKm())}/km`)}
-  ${item('editAzienda', '', 'doc', 'Dati azienda e condizioni', `IVA predefinita: ${ivaOf(AZ().ivaPredefinita)[1]}`)}
+  ${item('editAzienda', '', 'doc', 'Dati azienda', `IVA predefinita: ${ivaOf(AZ().ivaPredefinita)[1]}`)}
   ${item('menuGo', 'set', 'folder', 'Cartelle, account e installazione', '')}
   <div class="dr-foot small muted">${st.mode === 'demo' ? '' : st.online ? 'Dati sincronizzati sui tuoi dispositivi' : 'Offline: le modifiche partono appena torna la rete'}</div>`;
 }
@@ -3524,8 +3614,8 @@ function rSet() {
     </details>
   </section>
   <section class="stack"><h3>Listino e preventivi</h3><div class="panel stack">
-    <div class="row between"><span>Listino prezzi ${esc(LIST().anno || '')} · <b class="num">${LIST().voci.length}</b> voci</span><button class="btn sm" data-act="editListino" type="button">Modifica listino</button></div>
-    <div class="row between"><span class="small">Dati azienda, IVA predefinita (<b>${esc(ivaOf(AZ().ivaPredefinita)[1])}</b>), termini e condizioni</span><button class="btn sm" data-act="editAzienda" type="button">Modifica</button></div>
+    <div class="row between"><span>Listino ${esc(LIST().anno || '')} · <b class="num">${LIST().voci.length}</b> voci</span><button class="btn sm" data-act="menuGo" data-arg="listino" type="button">Apri</button></div>
+    <div class="row between"><span class="small">Dati azienda e IVA predefinita (<b>${esc(ivaOf(AZ().ivaPredefinita)[1])}</b>)</span><button class="btn sm" data-act="editAzienda" type="button">Modifica</button></div>
   </div></section>
   <section class="stack"><h3>Notifiche</h3><div class="panel stack">${statoDispositivo()}<button class="btn" data-act="setNotifiche" type="button">${svg('bell')} Scegli notifiche e orari</button></div></section>
   ${!standalone() ? `<section class="stack"><h3>Installa come app</h3><div class="panel small"><ol class="ios-steps"><li><b>iPhone e iPad:</b> in Safari tocca <b>Condividi</b> › <b>Aggiungi alla schermata Home</b>.</li><li><b>Mac:</b> in Safari menu <b>File › Aggiungi al Dock</b>.</li><li><b>Windows:</b> in Edge menu <b>⋯ › App › Installa questo sito come app</b>.</li></ol></div></section>` : ''}
@@ -4999,17 +5089,16 @@ function sheetListino() {
 }
 function sheetAzienda() {
   const a = AZ();
-  openSheet('Dati per preventivi', `
+  openSheet('Dati azienda', `
     ${F('Ragione sociale', inp('ragioneSociale', a.ragioneSociale, 'text', 'required'))}
     <div class="g2">${F('Partita IVA', inp('piva', a.piva))}${F('Telefono', inp('telefono', a.telefono, 'tel'))}</div>
     <div class="g2">${F('Email', inp('email', a.email, 'email'))}${F('Indirizzo (facoltativo)', inp('indirizzo', a.indirizzo))}</div>
     <div class="g2">${F('IVA predefinita', sel('ivaPredefinita', IVA.map(i => [i[0], i[1]]), String(a.ivaPredefinita)))}${F('Validità preventivi (giorni)', inp('validitaGiorni', a.validitaGiorni, 'number'))}</div>
     ${F('Nome dei PDF', sel('nomePdf', [['tipo', 'Documento - Riferimento (es. Consuntivo - Fam. Rossi)'], ['rif', 'Riferimento - Documento (es. Fam. Rossi - Consuntivo)']], a.nomePdf === 'rif' ? 'rif' : 'tipo'))}
-    ${F('Avviso imprevisti (solo nei preventivi)', inp('notaImprevisti', a.notaImprevisti))}
-    ${F('Termini e condizioni allegati ai preventivi', `<textarea id="f_condTesto" name="condizioni" style="min-height:280px">${esc(a.condizioni)}</textarea>`)}
-    <div class="small muted">Separa i punti con una riga vuota: la prima riga di ogni punto è il titolo.</div>`,
+    <div class="small muted">Termini e condizioni e avviso imprevisti si prendono dal listino che carichi nella pagina Listino.</div>`,
   async fd => {
-    const d = {}; ['ragioneSociale', 'piva', 'telefono', 'email', 'indirizzo', 'ivaPredefinita', 'nomePdf', 'notaImprevisti', 'condizioni'].forEach(k => d[k] = String(fd.get(k) || '').trim());
+    const d = {}; ['ragioneSociale', 'piva', 'telefono', 'email', 'indirizzo', 'ivaPredefinita', 'nomePdf'].forEach(k => d[k] = String(fd.get(k) || '').trim());
+    d.notaImprevisti = a.notaImprevisti; d.condizioni = a.condizioni;   // vengono dal listino caricato
     d.validitaGiorni = n2(fd.get('validitaGiorni')) || 30;
     store.put('cfg', 'azienda', d); toast('Dati salvati');
   });
@@ -5572,6 +5661,7 @@ document.addEventListener('click', async e => {
     case 'firmatoTogli': if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Togli?'; break; } prevFirmato = null; $('#firmatoBox').innerHTML = firmatoHtml(); toast('Tolto: tocca Salva'); break;
     case 'pianifica': { const p = prevCtx?.p; if (!p) break; sheetLav(null, { riferimento: p.riferimento || '', allegati: p.firmato ? [p.firmato] : [], cliente: p.cliente?.nome || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', calcolo: 'pezzo', righe: p.righe || [], importo: totPrev(p).imponibile, note: [p.oggetto, p.note].filter(Boolean).join(' – '), preventivoId: p.id }); break; }
     case 'editListino': sheetListino(); break;
+    case 'listinoIndietro': listinoIndietro(b); break;
     case 'listinoVedi': {
       // il tuo PDF caricato, se c'è; se no quello che crea l'app dal listino
       document.getElementById('drawer') && chiudiMenu?.();
