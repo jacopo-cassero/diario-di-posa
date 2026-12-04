@@ -20,10 +20,17 @@ export const chiave = s => String(s || '').toLowerCase().normalize('NFD').replac
 /** Righe di testo di una pagina; ogni riga è divisa in colonne (dove c'è uno stacco largo). */
 function righePagina(p) {
   const it = p.items.filter(i => i.s.trim()).sort((a, b) => b.y - a.y || a.x - b.x);
+  const hs = it.map(i => i.h || 0).filter(Boolean).sort((a, b) => a - b), hMed = hs[Math.floor(hs.length / 2)] || 10;
+  // i rimandi alle note (¹ ²) sono più piccoli e un po' più in alto: li attacco alla riga vicina
+  const nota = i => /^\(?\d\)?$/.test(i.s.trim()) && (i.h || 0) < hMed * 0.85;
   const righe = [];
-  for (const i of it) {
+  for (const i of it.filter(i => !nota(i))) {
     const r = righe.find(r => Math.abs(r.y - i.y) <= 2.2);
     if (r) r.items.push(i); else righe.push({ y: i.y, items: [i] });
+  }
+  for (const i of it.filter(nota)) {
+    const r = righe.filter(r => Math.abs(r.y - i.y) <= hMed * 0.9).sort((a, b) => Math.abs(a.y - i.y) - Math.abs(b.y - i.y))[0];
+    if (r) r.items.push({ ...i, s: ' ' + i.s.trim().replace(/[()]/g, ''), w: i.w, h: r.items[0].h }); else righe.push({ y: i.y, items: [i] });
   }
   return righe.sort((a, b) => b.y - a.y).map(r => {
     const xs = r.items.sort((a, b) => a.x - b.x), h = Math.max(...xs.map(i => i.h || 0));
@@ -54,7 +61,8 @@ export function leggiListino(pagine) {
   tutte.forEach(rr => new Set(rr.map(r => chiave(r.t))).forEach(k => conta.set(k, (conta.get(k) || 0) + 1)));
   const piede = k => pagine.length > 1 && conta.get(k) > 1;
 
-  const out = { anno: null, voci: [], maggBlindato: null, maggLuce: null, urgenzaPct: null, notaImprevisti: '', condizioni: '', ignorate: [] };
+  const out = { anno: null, voci: [], maggBlindato: null, maggLuce: null, urgenzaPct: null, notaImprevisti: '', condizioni: '', ignorate: [], minimi: [], notaMinimi: '' };
+  let inNotaMin = false;
   const legenda = {}; let gruppo = '', modo = 'prezzi';
   const sez = []; let prevY = null, prevH = 0;
 
@@ -65,25 +73,31 @@ export function leggiListino(pagine) {
       if (modo === 'prezzi') {
         if (/^termini e condizioni/i.test(r.t)) { modo = 'cond'; prevY = r.y; prevH = r.h; continue; }
         const a = r.t.match(/listino.*?\b(20\d\d)\b/i); if (a && !out.voci.length) { out.anno = +a[1]; continue; }
-        if (/imprevist/i.test(r.t)) { out.notaImprevisti = r.t; continue; }
+        if (/imprevist/i.test(r.t)) { out.notaImprevisti = r.t; inNotaMin = false; continue; }
+        // quantitativi minimi: «Serramenti 5 pezzi + 30,00 €/pz.»
+        const qm = r.t.match(/^(.+?)\s+(\d+)\s*(?:pezzi|pz)\.?\s*\+\s*(\d+(?:[.,]\d+)?)\s*€/i);
+        if (qm) { out.minimi.push({ categoria: qm[1].trim(), min: +qm[2], magg: +qm[3].replace(',', '.') }); inNotaMin = false; continue; }
+        if (/quantitativ[oi] minim/i.test(r.t) && (out.minimi.length || /sotto|oltre|si aggiunge|calcola/i.test(r.t))) { out.notaMinimi = spazi(out.notaMinimi + ' ' + r.t); inNotaMin = true; continue; }
+        if (inNotaMin && /^[a-zà-ù(]/.test(r.t)) { out.notaMinimi = spazi(out.notaMinimi + ' ' + r.t); continue; }
+        inNotaMin = false;
         const ult = r.celle.length > 1 ? r.celle[r.celle.length - 1] : null, ultT = ult ? ult.t : '';
         const pct = ultT.match(/^(\d+(?:[.,]\d+)?)\s*%$/);
         if (pct && /urgen/i.test(r.celle[0].t)) { out.urgenzaPct = +pct[1].replace(',', '.'); continue; }
         if (/maggiorazion/i.test(r.t) && /blindat|luce/i.test(r.t) && !ult) {
-          for (const parte of r.t.split('/')) {
-            const m = parte.match(/^\s*(\d)\s+(.*)$/), v = parte.match(/(\d+(?:[.,]\d+)?)\s*€/);
+          r.t.split('/').forEach((parte, n) => {
+            const m = parte.match(/^\s*\(?(\d)\)?\s+(.*)$/), v = parte.match(/(\d+(?:[.,]\d+)?)\s*€/);
             const tipo = /blindat/i.test(parte) ? 'blindato' : /luce/i.test(parte) ? 'luce' : '';
-            if (!tipo) continue;
-            if (m) legenda[m[1]] = tipo;
+            if (!tipo) return;
+            legenda[m ? m[1] : String(n + 1)] = tipo;   // senza numero: la prima nota è la 1, la seconda la 2
             if (v) out[tipo === 'blindato' ? 'maggBlindato' : 'maggLuce'] = +v[1].replace(',', '.');
-          }
+          });
           continue;
         }
         const pm = ult && ult.x > pagine[0].w * 0.55 ? ultT.match(RE_PREZZO) : null, dc = ult && RE_DA_CONC.test(ultT);
         if (pm || dc) {
-          let nome = r.celle[0].t, marca = '';
-          const fm = nome.match(/^(.*\S)\s+(\d)$/); if (fm) { nome = fm[1]; marca = fm[2]; }
-          const variante = r.celle.slice(1, -1).map(c => c.t).join(' ');
+          let nome = r.celle[0].t, marca = '', variante = r.celle.slice(1, -1).map(c => c.t).join(' ');
+          const fm = nome.match(/^(.*\S)\s*\(?\s*(\d)\s*\)?$/); if (fm && !/\b\d\s+\w/.test(fm[0].slice(-4))) { nome = fm[1]; marca = fm[2]; }
+          const fv = variante.match(/^(.*\S)\s*\(\s*(\d)\s*\)$|^(.*\S)\s+(\d)$/); if (fv) { variante = fv[1] || fv[3]; marca = marca || fv[2] || fv[4]; }
           let unita = 'pz';
           const u = pm && (pm[3] || '').toLowerCase();
           if (u === 'ora' || u === 'h' || /tariffa oraria|^ora\b|ora lavorativa/i.test(nome)) unita = 'ora';
@@ -92,7 +106,8 @@ export function leggiListino(pagine) {
           out.voci.push({ gruppo, nome, variante, prezzo: dc ? null : numIt(pm[1], pm[2]), unita, marca });
           continue;
         }
-        if (r.celle.length === 1 && r.t.length <= 80 && !/[€]/.test(r.t) && !/\d+,\d\d/.test(r.t)) { gruppo = r.t; continue; }
+        if (/^[\d\s()]+$/.test(r.t) || /^quantitativ/i.test(r.t)) continue;   // un rimando alla nota rimasto da solo
+        if (r.celle.length === 1 && r.t.length <= 80 && !/[€]/.test(r.t) && !/\d+,\d\d/.test(r.t) && /^[A-ZÀ-Ù]/.test(r.t)) { gruppo = r.t; continue; }
         if (/\d+,\d\d|€/.test(r.t)) out.ignorate.push(r.t);
       } else {
         if (/^(luogo e data|firma)/i.test(r.t)) { modo = 'fine'; break; }
@@ -157,9 +172,13 @@ export function confronta(attuale, letto, idNuovo = () => 'v' + Math.random().to
     maggBlindato: letto.maggBlindato ?? attuale.maggBlindato,
     maggLuce: letto.maggLuce ?? attuale.maggLuce,
     urgenzaPct: letto.urgenzaPct ?? attuale.urgenzaPct,
+    minimi: letto.minimi?.length ? letto.minimi : (attuale.minimi || []),
+    notaMinimi: letto.minimi?.length ? letto.notaMinimi : (attuale.notaMinimi || ''),
   };
   const altro = [];
   for (const [c, l, suf] of [['anno', 'Anno', ''], ['maggBlindato', 'Maggiorazione blindati', ' €/pz'], ['maggLuce', 'Maggiorazione posa in luce', ' €/pz'], ['urgenzaPct', 'Maggiorazione urgenza', '%']])
     if (listino[c] !== attuale[c]) altro.push({ l, prima: attuale[c], dopo: listino[c], suf });
+  const mk = m => (m || []).map(c => `${c.categoria}:${c.min}:${c.magg}`).join('|');
+  if (mk(listino.minimi) !== mk(attuale.minimi)) altro.push({ l: 'Quantitativi minimi', prima: (attuale.minimi || []).length ? 'cambiati' : 'nessuno', dopo: listino.minimi.map(c => `${c.categoria} ${c.min} pz +${c.magg} €`).join(', '), suf: '' });
   return { listino, cambiati, nuove, tolte, altro };
 }

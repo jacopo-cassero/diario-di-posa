@@ -1,6 +1,6 @@
 // Impaginazione di preventivi e consuntivi in PDF, nello stile del listino CASSERO.
 import { PDF } from './pdf.js';
-import { totali, prezzoUnitario, totaleRiga, ivaOf, UNITA, LISTINO_BASE, AZIENDA_BASE, rigaSconto, baseSconto } from './listino.js';
+import { totali, prezzoUnitario, totaleRiga, ivaOf, UNITA, LISTINO_BASE, AZIENDA_BASE, rigaSconto, baseSconto, maggMinimiDi } from './listino.js';
 
 const EUR = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
 const eur = n => EUR.format(+n || 0).replace(/ | /g, ' ');
@@ -99,6 +99,7 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
     const extra = [];
     if (r.blindato) extra.push(`compresa maggiorazione prodotto blindato ${eur(r.maggBlindato ?? L.maggBlindato)}/pz`);
     if (r.luce) extra.push(`compresa maggiorazione posa in luce ${eur(r.maggLuce ?? L.maggLuce)}/pz`);
+    if (r.minimi) extra.push(`compresa maggiorazione sotto il quantitativo minimo ${eur(r.maggMinimi ?? maggMinimiDi(r.voce, L))}/pz`);
     if (r.nota) extra.push(r.nota);
     const extraL = extra.flatMap(e => pdf.wrap(e, 104, 7.2, 'italic'));
     const h = Math.max(sco ? 7 : 6, 2.4 + descr.length * lh + extraL.length * 3.1 + 0.9);
@@ -411,6 +412,7 @@ export function creaRapporto({ r, azienda = AZIENDA_BASE, listino = LISTINO_BASE
       const extra = [];
       if (v.blindato) extra.push('prodotto blindato');
       if (v.luce) extra.push('posa in luce');
+      if (v.minimi) extra.push('sotto il quantitativo minimo');
       if (v.nota) extra.push(v.nota);
       const extraL = extra.flatMap(e => String(e).split('\n')).flatMap(e => pdf.wrap(e, wD, 7.6, 'italic'));
       const h = Math.max(sco ? 7 : 6, 2.4 + descr.length * lh + extraL.length * 3.3 + 0.9);

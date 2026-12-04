@@ -133,6 +133,7 @@ export function prezzoUnitario(riga, listino = LISTINO_BASE) {
   let p = num(riga.prezzo);
   if (riga.blindato) p += num(riga.maggBlindato ?? listino.maggBlindato);
   if (riga.luce) p += num(riga.maggLuce ?? listino.maggLuce);
+  if (riga.minimi) p += num(riga.maggMinimi ?? maggMinimiDi(riga.voce, listino));
   return r2(p);
 }
 export const totaleRiga = (riga, listino) => r2(num(riga.qta) * prezzoUnitario(riga, listino));
@@ -157,6 +158,25 @@ export function totali(doc, listino = LISTINO_BASE) {
   const [, ivaLabel, ivaPct, ivaNota] = ivaOf(doc.iva ?? '22');
   const iva = r2(imponibile * ivaPct / 100);
   return { righe, imponibileRighe, urgenzaPct: pct, urgenza, imponibile, ivaLabel, ivaPct, ivaNota, iva, totale: r2(imponibile + iva) };
+}
+
+/* Quantitativi minimi: «Serramenti 5 pezzi + 30 €/pz», ecc. Una voce appartiene a una categoria
+   se ogni parola della categoria (senza la desinenza) è l'inizio di una parola del nome (o, se no, della sezione). */
+const radici = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/).filter(w => w.length > 2).map(w => w.slice(0, Math.max(4, w.length - 2)));
+const parole = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/).filter(Boolean);
+const dentro = (cat, testo) => { const w = parole(testo), r = radici(cat); return r.length > 0 && r.every(x => w.some(y => y.startsWith(x))); };
+/** La categoria dei quantitativi minimi di una voce del listino (o null). */
+export function categoriaMinimi(v, listino = LISTINO_BASE) {
+  const M = listino.minimi || []; if (!v || !M.length) return null;
+  const primo = parole(v.nome)[0] || '';
+  return M.find(c => radici(c.categoria).length === 1 && primo.startsWith(radici(c.categoria)[0]))
+    || M.find(c => dentro(c.categoria, v.nome))
+    || M.find(c => radici(c.categoria).length === 1 && dentro(c.categoria, v.gruppo)) || null;
+}
+/** Euro al pezzo in più sotto il quantitativo minimo, per una voce (30 € se il listino non dice altro). */
+export function maggMinimiDi(idVoce, listino = LISTINO_BASE) {
+  const v = (listino.voci || []).find(x => x.id === idVoce), c = categoriaMinimi(v, listino);
+  return c ? num(c.magg) : num(listino.maggMinimi ?? (listino.minimi || [])[0]?.magg ?? 30);
 }
 
 /** Nuova riga a partire da una voce del listino. */

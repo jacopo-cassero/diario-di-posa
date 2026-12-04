@@ -1,5 +1,5 @@
 import { MESI, AMM, STATI, URG, SCAD, oggi, pd, iso, daysBetween, n2, sum, slug, eur, promemoria, impostazioni, oreGiornata, orarioDi, testoOrario, TUTTO_GIORNO, kmFurgone, ritmoKm } from './logica.js';
-import { LISTINO_BASE, AZIENDA_BASE, IVA, ivaOf, totali, totaleRiga, prezzoUnitario, rigaDaVoce, prossimoNumero, rigaSconto, baseSconto } from './listino.js';
+import { LISTINO_BASE, AZIENDA_BASE, IVA, ivaOf, totali, totaleRiga, prezzoUnitario, rigaDaVoce, prossimoNumero, rigaSconto, baseSconto, maggMinimiDi } from './listino.js';
 import { creaDocumento, docDaLavoro, creaListino, creaRapporto } from './documento.js';
 import { MODELLI_BASE, TIPI_CAMPO, creaModulo, MODELLI_UFFICIALI, campiUfficiali, creaModuloUfficiale } from './moduli.js';
 import { POSIZIONI } from './moduli-posizioni.js';
@@ -1603,6 +1603,7 @@ function rListino() {
   </section>
   <section class="panel stack small"><b>Dove lo uso</b>
     <div>• <b>Preventivi, pose e interventi</b>: prezzi delle voci e maggiorazioni (blindati +${eur(L.maggBlindato)}/pz, posa in luce +${eur(L.maggLuce)}/pz, urgenza +${num(L.urgenzaPct)}%).</div>
+    ${(L.minimi || []).length ? `<div>• <b>Quantitativi minimi</b>: ${L.minimi.map(c => `${esc(c.categoria)} ${c.min} pz`).join(', ')}. Sotto il minimo, nella voce spunti «Maggiorazione quantitativi minimi» (+${eur(L.minimi[0].magg)}/pz) e il diritto di chiamata si aggiunge una volta sola.</div>` : ''}
     <div>• <b>Rivenditori</b>: vedono questi prezzi, li usano per chiederti i preventivi e scaricano il tuo PDF.</div>
     <div>• <b>Preventivi in PDF</b>: termini e condizioni e l'avviso sugli imprevisti.</div>
     ${tog('accListino', 'I rivenditori vedono il listino', a.listino !== false, 'se lo spegni non lo vedono e non lo scaricano')}
@@ -2355,7 +2356,7 @@ function nomeDoc(tipo, rif, cliente) {
 /* ---------- preventivo collegato, visibile dal calendario ---------- */
 function vociPrevHtml(p) {
   const L = LIST(), t = totali(p, L), um = r => r.unita === 'ora' ? 'ore' : r.unita === 'km' ? 'km' : r.unita === 'pz' ? 'pz' : '';
-  return `<div class="pvoci">${t.righe.map(r => `<div class="pv"><span>${r.voce === 'sconto' || r.voce === 'arrot' || !um(r) ? '' : `<b class="num">${num(r.qta, 2)}</b> ${um(r)} · `}${esc(r.descr || '')}${r.blindato ? ' (blindato)' : ''}${r.luce ? ' (in luce)' : ''}${r.nota ? `<div class="small muted prewrap">${esc(r.nota)}</div>` : ''}</span><span class="num">${r.prezzo === '' ? 'da concordare' : eur(totaleRiga(r, L))}</span></div>`).join('') || '<div class="small muted">Nessuna voce.</div>'}
+  return `<div class="pvoci">${t.righe.map(r => `<div class="pv"><span>${r.voce === 'sconto' || r.voce === 'arrot' || !um(r) ? '' : `<b class="num">${num(r.qta, 2)}</b> ${um(r)} · `}${esc(r.descr || '')}${r.blindato ? ' (blindato)' : ''}${r.luce ? ' (in luce)' : ''}${r.minimi ? ' (sotto il minimo)' : ''}${r.nota ? `<div class="small muted prewrap">${esc(r.nota)}</div>` : ''}</span><span class="num">${r.prezzo === '' ? 'da concordare' : eur(totaleRiga(r, L))}</span></div>`).join('') || '<div class="small muted">Nessuna voce.</div>'}
     ${t.urgenzaPct ? `<div class="pv"><span>Urgenza ${num(t.urgenzaPct)}%</span><span class="num">${eur(t.urgenza)}</span></div>` : ''}
     <div class="pv tot"><span>${t.ivaPct > 0 ? 'Totale IVA compresa' : 'Totale'}</span><span class="num">${eur(t.ivaPct > 0 ? t.totale : t.imponibile)}</span></div></div>`;
 }
@@ -3747,7 +3748,7 @@ function contaPezzi(righe) {
 /** Descrizione della giornata creata dalle voci. */
 function riepilogoVoci(righe) {
   return (righe || []).filter(r => r.voce !== 'sconto').map(r => {
-    const extra = [r.blindato && 'blindato', r.luce && 'in luce'].filter(Boolean).join(', ');
+    const extra = [r.blindato && 'blindato', r.luce && 'in luce', r.minimi && 'sotto il minimo'].filter(Boolean).join(', ');
     const nome = r.descr + (extra ? ` (${extra})` : '');
     return r.unita === 'corpo' ? nome : r.unita === 'ora' ? `${num(r.qta, 2)} ore ${nome.toLowerCase()}` : `${num(r.qta, 2)} × ${nome}`;
   }).join(', ');
@@ -4200,7 +4201,8 @@ function rigaHtml(r) {
       <span class="riga-tot price neg"></span>
     </div>
   </div>`;
-  return `<div class="riga" data-voce="${esc(r.voce || '')}" data-magg="${esc(r.magg || '')}">
+  const mm = r.maggMinimi ?? maggMinimiDi(r.voce, L), conMin = r.voce !== 'km' && !r.auto && r.voce !== 'dcr' && r.voce !== 'dcc' && (r.unita || 'pz') === 'pz';
+  return `<div class="riga" data-voce="${esc(r.voce || '')}" data-magg="${esc(r.magg || '')}" data-auto="${esc(r.auto || '')}" data-mm="${mm}">
     <div class="riga-top"><input name="rd" value="${esc(r.descr || '')}" placeholder="Descrizione della voce" aria-label="Descrizione"><span class="riga-sposta"><button type="button" data-act="rigaSu" aria-label="Sposta su">↑</button><button type="button" data-act="rigaGiu" aria-label="Sposta giù">↓</button></span><button type="button" data-act="rmRiga" aria-label="Togli voce">×</button></div>
     <div class="riga-num">
       <label class="f"><span>Q.tà</span><input name="rq" type="number" step="any" inputmode="decimal" value="${esc(r.qta ?? 1)}"></label>
@@ -4210,6 +4212,8 @@ function rigaHtml(r) {
     </div>
     ${r.magg === 'blindato' ? `<label class="check small"><input type="checkbox" name="rb" ${r.blindato ? 'checked' : ''}> Prodotto blindato (+${eur(L.maggBlindato)}/pz)</label>` : ''}
     ${r.magg === 'luce' ? `<label class="check small"><input type="checkbox" name="rl" ${r.luce ? 'checked' : ''}> Posa in luce (+${eur(L.maggLuce)}/pz)</label>` : ''}
+    ${conMin ? `<label class="check small"><input type="checkbox" name="rm" ${r.minimi ? 'checked' : ''}> Maggiorazione quantitativi minimi (+${eur(mm)}/pz)</label>` : ''}
+    ${r.auto === 'minimi' ? '<div class="small muted">Aggiunto da solo una volta, perché ci sono voci sotto il quantitativo minimo.</div>' : ''}
     <div class="riga-nota" ${r.nota ? '' : 'hidden'}><textarea name="rn" rows="2" placeholder="Nota su questa voce: cosa hai fatto in più, uscita del…, dettagli">${esc(r.nota || '')}</textarea></div>
     ${r.nota ? '' : `<button type="button" class="linkbtn small" data-act="rigaNota">+ Aggiungi una nota a questa voce</button>`}
   </div>`;
@@ -4233,12 +4237,25 @@ function leggiRighe() {
     const q = n => el.querySelector(`[name="${n}"]`);
     const p = q('rp').value.trim();
     const r = { voce: el.dataset.voce || '', descr: q('rd').value.trim(), unita: q('ru').value, qta: n2(q('rq').value), prezzo: p === '' ? '' : n2(p), magg: el.dataset.magg || '', blindato: !!q('rb')?.checked, luce: !!q('rl')?.checked };
+    if (q('rm')?.checked) { r.minimi = true; r.maggMinimi = n2(el.dataset.mm); }
+    if (el.dataset.auto) r.auto = el.dataset.auto;
     const nota = (q('rn')?.value || '').trim(); if (nota) r.nota = nota;
     if (r.voce === 'sconto') { if (r.prezzo === '' || !n2(r.prezzo)) return { descr: '' }; r.qta = 1; r.prezzo = r.unita === 'pct' ? Math.abs(n2(r.prezzo)) : -Math.abs(n2(r.prezzo)); r.descr = r.descr || 'Sconto'; return r; }
     if (r.blindato) r.maggBlindato = L.maggBlindato;
     if (r.luce) r.maggLuce = L.maggLuce;
     return r;
   }).filter(r => r.descr || r.prezzo !== '');
+}
+/** Con almeno una voce sotto il quantitativo minimo, il diritto di chiamata al rivenditore si aggiunge una volta sola. */
+function chiamataMinimi() {
+  const box = $('#righe'); if (!box) return;
+  const serve = !!box.querySelector('.riga [name="rm"]:checked'), auto = [...box.querySelectorAll('.riga[data-auto="minimi"]')];
+  if (serve && !auto.length && !box.querySelector('.riga[data-voce="dcr"]')) {
+    const v = LIST().voci.find(x => x.id === 'dcr') || LIST().voci.find(x => /diritto di chiamata/i.test(x.nome) && /rivenditor/i.test(x.variante || ''));
+    box.insertAdjacentHTML('beforeend', rigaHtml({ voce: v?.id || 'dcr', descr: 'Diritto di chiamata – sotto il quantitativo minimo', unita: 'corpo', qta: 1, prezzo: v?.prezzo ?? 70, auto: 'minimi' }));
+    toast('Aggiunto il diritto di chiamata (una volta sola)');
+  }
+  if (!serve && auto.length) { auto.forEach(el => el.remove()); toast('Tolto il diritto di chiamata'); }
 }
 function aggiornaTotali() {
   const box = $('#righeBox'); if (!box) return;
@@ -4252,7 +4269,7 @@ function aggiornaTotali() {
       el.querySelector('.riga-tot').textContent = v === '' ? '—' : eur(totaleRiga(rigaSconto({ unita: q('ru').value, prezzo: v, qta: 1 }, base), L));
       return;
     }
-    const r = { unita: q('ru').value, qta: n2(q('rq').value), prezzo: q('rp').value.trim(), blindato: !!q('rb')?.checked, luce: !!q('rl')?.checked };
+    const r = { unita: q('ru').value, qta: n2(q('rq').value), prezzo: q('rp').value.trim(), blindato: !!q('rb')?.checked, luce: !!q('rl')?.checked, minimi: !!q('rm')?.checked, maggMinimi: n2(el.dataset.mm) };
     const sp = el.querySelectorAll('.riga-num .f > span');
     sp[0].textContent = r.unita === 'ora' ? 'Ore' : 'Q.tà';
     sp[2].textContent = r.unita === 'ora' ? '€ / ora' : r.unita === 'corpo' ? '€ a corpo' : '€ cad.';
@@ -5713,6 +5730,7 @@ document.addEventListener('change', e => {
   if (t.id === 'f_categoria') { const bb = $('#buyBox'); if (bb) bb.hidden = t.value !== 'materiale'; const cb = $('#carBox'); if (cb) { cb.hidden = !['carburante', 'furgone'].includes(t.value); $('#litriWrap').hidden = t.value !== 'carburante'; $('#tagWrap').hidden = t.value !== 'furgone'; } }
   if (t.id === 'addVoce') { const v = t.value; t.value = ''; aggiungiVoce(v); return; }
   if (t.id === 'f_urgApp') { t.dataset.touched = '1'; aggiornaTotali(); }
+  if (t.name === 'rm' && t.closest('#righe')) { chiamataMinimi(); aggiornaTotali(); }
   if (t.id === 'f_urgenza') { const u = $('#f_urgApp'); if (u && !u.dataset.touched) { u.checked = t.value !== 'normale'; aggiornaTotali(); } }
   if (t.id === 'f_cnome') compilaCliente(t.value);
   if (t.id === 'f_cliente') { compilaDaRubrica(t.value); aggiornaCliInfo(); }
