@@ -150,7 +150,7 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
   y = Math.max(yt, yn) + 2;
 
   // Modulo: condizioni compatte su due colonne, rimpicciolite quanto basta per stare nella pagina, e firma
-  const FIRMA = 17;
+  const FIRMA = 9;   // spazio per la frase di accettazione (le righe di firma non ci sono più)
   if (prev && doc.condizioni && az.condizioni) {
     const sezioni = az.condizioni.split(/\n\s*\n/).map(sez => { const [titolo, ...corpo] = sez.trim().split('\n'); return { titolo: titolo.trim(), testo: corpo.join(' ').trim() }; }).filter(x => x.titolo);
     const GAP = 6, COLW = (LARG - GAP) / 2;
@@ -187,27 +187,26 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
   }
   if (prev) {
     const frase = doc.condizioni ? 'Il Cliente dichiara di aver letto e accettato il presente preventivo e i termini e le condizioni sopra riportati.' : 'Per accettazione del presente preventivo.';
-    if (y + FIRMA > BOTTOM + 4) y = nuovaPagina();
-    y = Math.max(y + 3, BOTTOM - FIRMA + 3);
+    // niente righe «Luogo e data» e «Firma»: si firma nella pagina di firma (rivenditore) o sul documento firmato che alleghi
+    if (y + 8 > BOTTOM + 4) y = nuovaPagina();
+    y += 4;
     pdf.paragraph(X0, y, frase, LARG, { size: 7.8, font: 'italic', color: C.grigio });
-    y += 10;
-    pdf.text(X0, y, 'Luogo e data', { size: 9 }); pdf.line(X0 + 21, y + 0.6, X0 + 72, y + 0.6, { width: 0.25 });
-    pdf.text(100, y, 'Firma per accettazione', { size: 9 }); pdf.line(136, y + 0.6, X1, y + 0.6, { width: 0.25 });
   } else {
     // Consuntivo: firma di accettazione (disegnata sullo schermo, oppure riga da firmare a mano)
     let fim = null;
     const m = String(doc.firma || '').match(/^data:image\/jpeg;base64,(.+)$/);
     if (m) { try { const bin = atob(m[1]); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); fim = pdf.addJpeg(a); } catch {} }
-    const HF = fim ? 30 : 20;
+    // senza firma fatta sul telefono niente righe da riempire: il rivenditore firma nella pagina di firma
+    const HF = fim ? 30 : 8;
     if (y + HF > BOTTOM + 4) y = nuovaPagina();
     y += 5;
     pdf.paragraph(X0, y, 'Per accettazione del presente consuntivo e dei lavori eseguiti.', LARG, { size: 7.8, font: 'italic', color: C.grigio });
-    y += fim ? 20 : 10;
-    pdf.text(X0, y, fim ? 'Data' : 'Luogo e data', { size: 9 });
-    if (fim && doc.firmaData) pdf.text(X0 + 10, y, dataIt(doc.firmaData), { size: 9.5, font: 'bold' });
-    pdf.line(X0 + (fim ? 9 : 21), y + 0.6, X0 + 72, y + 0.6, { width: 0.25 });
-    pdf.text(100, y, 'Firma per accettazione', { size: 9 }); pdf.line(136, y + 0.6, X1, y + 0.6, { width: 0.25 });
     if (fim) {
+      y += 20;
+      pdf.text(X0, y, 'Data', { size: 9 });
+      if (doc.firmaData) pdf.text(X0 + 10, y, dataIt(doc.firmaData), { size: 9.5, font: 'bold' });
+      pdf.line(X0 + 9, y + 0.6, X0 + 72, y + 0.6, { width: 0.25 });
+      pdf.text(100, y, 'Firma per accettazione', { size: 9 }); pdf.line(136, y + 0.6, X1, y + 0.6, { width: 0.25 });
       const info = pdf.images.find(x => x.name === fim), WM = X1 - 138, HM = 15;
       let w = WM, h = w * info.h / info.w; if (h > HM) { h = HM; w = h * info.w / info.h; }
       pdf.image(fim, 137 + (WM - w) / 2, y - h - 0.4, w, h);
