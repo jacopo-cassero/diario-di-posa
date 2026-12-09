@@ -3713,18 +3713,49 @@ async function pushOn() {
 
 /* ---------- foglio modale ---------- */
 let onSubmit = null, sheetDel = null;
-function openSheet(title, body, submit, { saveLabel = 'Salva', del = null, extra = '' } = {}) {
+function openSheet(title, body, submit, { saveLabel = 'Salva', del = null, extra = '', autosave = false } = {}) {
   $('#sheet').dataset.giorno = '';
+  sheetAuto = !!(autosave && submit); autoSporco = false; clearTimeout(autoT);
   $('#sheetTitle').textContent = title;
   $('#sheetBody').innerHTML = body;
   onSubmit = submit; sheetDel = del;
-  $('#sheetFoot').innerHTML = `${del ? `<button type="button" class="btn danger" data-act="del">Elimina</button>` : ''}${extra}<span class="sp"></span><button type="button" class="btn" data-act="close">${submit ? 'Annulla' : 'Chiudi'}</button>${submit ? `<button type="submit" class="btn primary" id="saveBtn" data-l="${esc(saveLabel)}">${saveLabel}</button>` : ''}`;
+  $('#sheetFoot').innerHTML = `${del ? `<button type="button" class="btn danger" data-act="del">Elimina</button>` : ''}${extra}<span class="sp"></span><button type="button" class="btn" data-act="close">${submit && !sheetAuto ? 'Annulla' : 'Chiudi'}</button>${submit ? `<button type="submit" class="btn primary" id="saveBtn" data-l="${esc(saveLabel)}">${saveLabel}</button>` : ''}`;
   $('#sheet').hidden = false;
   aggiornaCliInfo();
   $('#sheetBody').scrollTop = 0;
   hydrateFiles($('#sheetBody')); hydrateFotoRich($('#sheetBody')); hydrateFileCant($('#sheetBody'));
 }
-function closeSheet() { $('#sheet').hidden = true; onSubmit = null; sheetDel = null; }
+function closeSheet() { $('#sheet').hidden = true; onSubmit = null; sheetDel = null; sheetAuto = false; autoSporco = false; clearTimeout(autoT); }
+/* Salvataggio automatico (pose e interventi già salvati): ogni modifica si salva da sola dopo un attimo,
+   e comunque prima di qualsiasi tasto della scheda (Consuntivo, Rapporto, Modulo, Chiudi…). */
+let sheetAuto = false, autoSporco = false, autoT = 0, zitto = false;
+function salvaAuto() {
+  clearTimeout(autoT);
+  if (!sheetAuto || !autoSporco || !onSubmit) return false;
+  const form = $('#sheetForm');
+  if ([...form.querySelectorAll('[required]')].some(i => !String(i.value).trim())) return false;   // manca un dato obbligatorio: aspetto
+  autoSporco = false; zitto = true;
+  try { const r = onSubmit(new FormData(form), form); if (r?.catch) r.catch(err => console.warn(err)); }
+  catch (err) { console.warn(err); autoSporco = true; zitto = false; return false; }
+  zitto = false;
+  const b = $('#saveBtn'); if (b) { b.textContent = '✓ Salvato'; clearTimeout(b._t); b._t = setTimeout(() => { if (b.isConnected) b.textContent = b.dataset.l || 'Salva'; }, 1600); }
+  render();
+  return true;
+}
+const segnaModifica = e => {
+  if (!sheetAuto || !e.target.closest || !e.target.closest('#sheetForm')) return;
+  autoSporco = true; clearTimeout(autoT); autoT = setTimeout(salvaAuto, 1500);
+};
+document.addEventListener('input', segnaModifica, true);
+document.addEventListener('change', segnaModifica, true);
+// prima di qualsiasi tasto dentro la scheda salvo quello che hai scritto (tranne «Elimina»)
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('#sheet [data-act]');
+  if (b && b.dataset.act !== 'del') salvaAuto();
+}, true);
+// app chiusa o messa in background: salvo subito
+document.addEventListener('visibilitychange', () => { if (document.hidden) salvaAuto(); });
+window.addEventListener('pagehide', () => salvaAuto());
 $('#sheetForm').addEventListener('submit', async e => {
   e.preventDefault(); if (!onSubmit) return;
   const form = e.target;
@@ -3978,6 +4009,7 @@ function sheetLav(l, prefill) {
     toast(inFerie ? 'Posa salvata. Attenzione: in quei giorni hai segnato ferie' : sov ? `Posa salvata. Attenzione: si sovrappone a ${sov}` : 'Posa salvata');
   }, {
     del: isNew ? null : async () => { for (const f of l.allegati || []) if (!S.preventivi.some(p => p.firmato?.path === f.path)) store.removeFile(f.path).catch(() => {}); store.drop('lavori', l.id); annullaPrenotazioniDi(l.id); toast('Posa eliminata'); },
+    autosave: !isNew,
     extra: isNew ? '' : `<button type="button" class="btn" data-act="rapporto" data-arg="lavori" data-id="${l.id}">Rapporto</button><button type="button" class="btn" data-act="cons" data-arg="lavori" data-id="${l.id}">Consuntivo</button><button type="button" class="btn" data-act="modDa" data-arg="lavori" data-id="${l.id}">Modulo</button>`,
   });
   if (isNew && IMP().giornata.precompila && !n2(l.ore)) { const fo = $('#f_ore'); fo.dataset.auto = '1'; fo.value = oreGiornata(IMP().giornata); }
@@ -4056,6 +4088,7 @@ function sheetInt(i, day, prefill) {
     toast(sov ? `Intervento salvato. Attenzione: si sovrappone a ${sov}` : 'Intervento salvato');
   }, {
     del: isNew ? null : async () => { for (const f of i.allegati || []) store.removeFile(f.path).catch(() => {}); store.drop('interventi', i.id); annullaPrenotazioniDi(i.id); toast('Intervento eliminato'); },
+    autosave: !isNew,
     extra: isNew ? '' : `<button type="button" class="btn" data-act="rapporto" data-arg="interventi" data-id="${i.id}">Rapporto</button>${i.stato === 'completato' ? `<button type="button" class="btn" data-act="cons" data-arg="interventi" data-id="${i.id}">Consuntivo</button>` : ''}<button type="button" class="btn" data-act="modDa" data-arg="interventi" data-id="${i.id}">Modulo</button>`,
   });
   if (!isNew || i.urgenzaApplicata !== undefined) { const u = $('#f_urgApp'); if (u) u.dataset.touched = '1'; }
@@ -5312,7 +5345,7 @@ function unseed() {
 
 /* ---------- eventi ---------- */
 let toastT;
-function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2800); }
+function toast(t) { if (zitto) return; const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2800); }
 document.addEventListener('click', async e => {
   // selezione degli interventi: il tocco sulla scheda spunta la casella invece di aprirla
   if (UI.intSel && UI.tab === 'int' && e.target.closest('.selcard')) {
