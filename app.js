@@ -600,6 +600,17 @@ function cardMiaPren(p) {
     ${p.risposta ? `<div class="small">Risposta: ${esc(p.risposta)}</div>` : ''}
     ${p.stato === 'richiesta' && !soloGuarda() ? `<div class="row"><button class="linkbtn small" data-act="rivCambiaPren" data-id="${p.id}" type="button">Cambia le date</button><button class="linkbtn small" data-act="rivAnnulla" data-id="${p.id}" type="button">Annulla la richiesta</button></div>` : ''}</div>`;
 }
+async function inviaPrenRiv(da, a, scheda, docs) {
+  const nuova = await store.rpc('prenota', { da, a, tipo: 'posa', cliente: '', indirizzo: '', telefono: '', scheda });
+  RIV.da = RIV.a = '';
+  let msg = 'Richiesta inviata: la data è in forse per te finché non la accetto';
+  if (docs.length) {
+    const perse = typeof nuova === 'string' && nuova ? await caricaFileCant(nuova, [], docs) : docs.length;
+    msg = perse ? `Richiesta inviata, ma ${perse} file non sono stati caricati: aggiungili dal lavoro quando è confermato` : `Richiesta inviata con ${docs.length} file: la data è in forse per te`;
+  }
+  pDocs = []; toast(msg);
+  await caricaRiv(true);
+}
 /** I miei preventivi che posso mettere in calendario: non rifiutati e non ancora prenotati. */
 function prevPrenotabili() {
   const giaPren = new Set((RIV.mie || []).filter(p => ['richiesta', 'confermata'].includes(p.stato)).map(p => p.scheda?.preventivoId).filter(Boolean));
@@ -624,7 +635,7 @@ async function sheetPrenota() {
     </div>
     <div id="pEsist" class="stack" hidden>
       ${F('Preventivo *', `<select id="f_pprev" name="pprev"><option value="">Scegli…</option>${prevOk.map(d => `<option value="${esc(d.id)}">${esc(d.titolo || 'Preventivo')}${d.esito === 'accettato' ? (d.firma_path ? ' · firmato' : ' · accettato') : d.esito === 'variazione' ? ' · variazione chiesta' : ' · da firmare'}</option>`).join('')}</select>`)}
-      <div class="notice small" id="pPrevNota" hidden>Questo preventivo non è ancora firmato. Puoi chiedere la data lo stesso: ${puoFirmare({ kind: 'preventivi' }) ? 'firmalo dalla sezione Documenti, così posso confermarla.' : 'lo deve firmare il titolare dalla sezione Documenti, così posso confermarla.'}</div>
+      <div class="notice small" id="pPrevNota" hidden>Questo preventivo non è ancora firmato. Puoi chiedere la data lo stesso: ${puoFirmare({ kind: 'preventivi' }) ? 'quando tocchi «Firma e chiedi la data» te lo apro: lo leggi, lo firmi e la richiesta parte da sola.' : 'lo deve firmare il titolare dalla sezione Documenti, così posso confermarla.'}</div>
       ${F('Note (facoltative)', `<textarea id="f_pnotaes" name="pnotaes" rows="2" placeholder="Es. il cliente è pronto, chiavi in portineria"></textarea>`)}
     </div>
     <div id="pAff" class="stack" hidden>
@@ -646,25 +657,30 @@ async function sheetPrenota() {
       const d = prevOk.find(x => x.id === fd.get('pprev'));
       if (!d) throw Object.assign(new Error('prev'), { userMsg: 'Scegli il preventivo' });
       Object.assign(scheda, { preventivoId: d.lavoro_id, preventivoTitolo: d.titolo || '', descrizione: `Posa del ${d.titolo || 'preventivo'}`, note: String(fd.get('pnotaes') || '').trim() });
+      // non ancora firmato: prima lo apre e lo firma, poi la richiesta parte da sola
+      if (d.esito !== 'accettato' && puoFirmare(d)) {
+        const docs = [...pDocs];
+        RIV.dopoFirma = { id: d.id, fn: () => inviaPrenRiv(da, a, scheda, docs) };
+        setTimeout(() => { apriPdfRiv(d); toast('Leggi il preventivo e firmalo: dopo la firma la richiesta della data parte da sola'); }, 80);
+        return;
+      }
     } else {
       scheda.descrizione = String(fd.get('paff') || '').trim(); scheda.ragazzi = String(fd.get('pragazzi') || '').trim(); scheda.orario = String(fd.get('porario') || '').trim();
       if (!scheda.descrizione) throw Object.assign(new Error('aff'), { userMsg: 'Scrivi cosa farete insieme' });
     }
-    const nuova = await store.rpc('prenota', { da, a, tipo: 'posa', cliente: '', indirizzo: '', telefono: '', scheda });
-    RIV.da = RIV.a = '';
-    const docs = [...pDocs]; let msg = 'Richiesta inviata: la data è in forse per te finché non la accetto';
-    if (docs.length) {
-      const perse = typeof nuova === 'string' && nuova ? await caricaFileCant(nuova, [], docs) : docs.length;
-      msg = perse ? `Richiesta inviata, ma ${perse} file non sono stati caricati: aggiungili dal lavoro quando è confermato` : `Richiesta inviata con ${docs.length} file: la data è in forse per te`;
-    }
-    pDocs = []; toast(msg);
-    await caricaRiv(true);
+    await inviaPrenRiv(da, a, scheda, [...pDocs]);
   }, { saveLabel: 'Invia la richiesta' });
   document.querySelectorAll('#sheetBody input[name="pmodo"]').forEach(r => r.addEventListener('change', () => {
     const m = document.querySelector('#sheetBody input[name="pmodo"]:checked')?.value;
     $('#pPrev').hidden = m !== 'preventivo'; $('#pAff').hidden = m !== 'affiancamento'; $('#pEsist').hidden = m !== 'esistente';
   }));
-  $('#f_pprev')?.addEventListener('change', e => { const d = prevOk.find(x => x.id === e.target.value); $('#pPrevNota').hidden = !d || d.esito === 'accettato'; });
+  const etichetta = () => {
+    const m = document.querySelector('#sheetBody input[name="pmodo"]:checked')?.value, d = prevOk.find(x => x.id === $('#f_pprev')?.value);
+    const firma = m === 'esistente' && d && d.esito !== 'accettato';
+    $('#pPrevNota').hidden = !firma; const sb = $('#saveBtn'); if (sb) sb.textContent = firma && puoFirmare(d) ? 'Firma e chiedi la data' : 'Invia la richiesta';
+  };
+  $('#f_pprev')?.addEventListener('change', etichetta);
+  document.querySelectorAll('#sheetBody input[name="pmodo"]').forEach(r => r.addEventListener('change', etichetta));
 }
 
 /* ---------- vista DIPENDENTE ---------- */
@@ -894,6 +910,8 @@ function sheetFirmaRiv(d) {
     catch (e) { if (/find the function|schema cache|does not exist/i.test(e.message || '')) e.userMsg = 'La firma non è ancora attiva: avvisa l\'installatore.'; throw e; }
     if (fd.get('fr_salva')) try { localStorage.setItem(salvaFirmaKey(), firma); } catch {}
     toast('Firmato: l\'installatore è avvisato'); chiudiPdfRiv();
+    const dopo = RIV.dopoFirma?.id === d.id ? RIV.dopoFirma.fn : null; RIV.dopoFirma = null;
+    if (dopo) { try { await dopo(); } catch (e) { console.warn(e); toast('Firmato, ma la richiesta della data non è partita: chiedila di nuovo dal calendario'); } }
     RIV.docCarico = false; RIV.listinoCarico = false; render();
   }, { saveLabel: 'Firma e accetta' });
   requestAnimationFrame(initFirme);
