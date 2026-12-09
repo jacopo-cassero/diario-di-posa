@@ -603,9 +603,9 @@ function cardMiaPren(p) {
 /** I miei preventivi che posso mettere in calendario: non rifiutati e non ancora prenotati. */
 function prevPrenotabili() {
   const giaPren = new Set((RIV.mie || []).filter(p => ['richiesta', 'confermata'].includes(p.stato)).map(p => p.scheda?.preventivoId).filter(Boolean));
-  // solo i preventivi già accettati e firmati dal titolare
-  return (RIV.prevDoc || []).filter(d => d.lavoro_id && d.esito === 'accettato' && !giaPren.has(d.lavoro_id))
-    .sort((a, b) => String(b.titolo).localeCompare(String(a.titolo)));
+  // tutti i preventivi che gli ho fatto, tranne quelli non accettati (quelli già diventati cantiere non sono più qui)
+  return (RIV.prevDoc || []).filter(d => d.lavoro_id && d.esito !== 'rifiutato' && !giaPren.has(d.lavoro_id))
+    .sort((a, b) => (b.esito === 'accettato') - (a.esito === 'accettato') || String(b.titolo).localeCompare(String(a.titolo)));
 }
 async function sheetPrenota() {
   const da = RIV.da, a = RIV.a || RIV.da;
@@ -616,14 +616,15 @@ async function sheetPrenota() {
     <div class="notice small"><b>${a > da ? `Dal ${fmtD(da, { day: 'numeric', month: 'long' })} al ${fmtD(a, { day: 'numeric', month: 'long' })}` : fmtD(da, { weekday: 'long', day: 'numeric', month: 'long' })}</b> · la data resta <b>in forse per te</b> finché non la accetto: nessun altro la può chiedere.</div>
     <div class="fieldset"><span class="fs-t">Per cosa</span>
       <label class="radiorow"><input type="radio" name="pmodo" value="preventivo" checked><span><b>Un lavoro nuovo da preventivare</b><small>Scrivi cosa c'è da fare: ti preparo il preventivo per questa data.</small></span></label>
-      ${prevOk.length ? `<label class="radiorow"><input type="radio" name="pmodo" value="esistente"><span><b>Un preventivo che ti ho già fatto</b><small>Scegli il preventivo firmato: prenoti la posa per questa data.</small></span></label>` : ''}
+      ${prevOk.length ? `<label class="radiorow"><input type="radio" name="pmodo" value="esistente"><span><b>Un preventivo che ti ho già fatto</b><small>Scegli uno dei preventivi che ti ho mandato: diventa il cantiere di questa data.</small></span></label>` : ''}
       <label class="radiorow"><input type="radio" name="pmodo" value="affiancamento"><span><b>Affiancamento a ore</b><small>Vengo a lavorare insieme ai tuoi ragazzi: la giornata è a tariffa oraria.</small></span></label>
     </div>
     <div id="pPrev" class="stack">
       ${F('Lavoro da fare *', `<textarea id="f_pdescr" name="pdescr" rows="4" placeholder="Es. 5 porte interne da montare in via Roma 12, smontaggio delle vecchie, coprifili…"></textarea>`)}
     </div>
     <div id="pEsist" class="stack" hidden>
-      ${F('Preventivo *', `<select id="f_pprev" name="pprev"><option value="">Scegli…</option>${prevOk.map(d => `<option value="${esc(d.id)}">${esc(d.titolo || 'Preventivo')}${d.firma_path ? ' · firmato' : ' · accettato'}</option>`).join('')}</select>`)}
+      ${F('Preventivo *', `<select id="f_pprev" name="pprev"><option value="">Scegli…</option>${prevOk.map(d => `<option value="${esc(d.id)}">${esc(d.titolo || 'Preventivo')}${d.esito === 'accettato' ? (d.firma_path ? ' · firmato' : ' · accettato') : d.esito === 'variazione' ? ' · variazione chiesta' : ' · da firmare'}</option>`).join('')}</select>`)}
+      <div class="notice small" id="pPrevNota" hidden>Questo preventivo non è ancora firmato. Puoi chiedere la data lo stesso: ${puoFirmare({ kind: 'preventivi' }) ? 'firmalo dalla sezione Documenti, così posso confermarla.' : 'lo deve firmare il titolare dalla sezione Documenti, così posso confermarla.'}</div>
       ${F('Note (facoltative)', `<textarea id="f_pnotaes" name="pnotaes" rows="2" placeholder="Es. il cliente è pronto, chiavi in portineria"></textarea>`)}
     </div>
     <div id="pAff" class="stack" hidden>
@@ -663,6 +664,7 @@ async function sheetPrenota() {
     const m = document.querySelector('#sheetBody input[name="pmodo"]:checked')?.value;
     $('#pPrev').hidden = m !== 'preventivo'; $('#pAff').hidden = m !== 'affiancamento'; $('#pEsist').hidden = m !== 'esistente';
   }));
+  $('#f_pprev')?.addEventListener('change', e => { const d = prevOk.find(x => x.id === e.target.value); $('#pPrevNota').hidden = !d || d.esito === 'accettato'; });
 }
 
 /* ---------- vista DIPENDENTE ---------- */
@@ -799,7 +801,7 @@ const firmabile = d => !!d && (d.kind === 'preventivi' || !!d.consuntivo);
 function azioniPdfRiv(d) {
   if (!firmabile(d)) return '';
   const cons = !!d.consuntivo, id = esc(d.id);
-  if (!d.esito && !puoFirmare(d)) return `<span class="small muted">${cons ? 'Il consuntivo lo firmano il titolare o l\'amministrazione.' : 'Il preventivo lo accetta e lo firma il titolare: quando è firmato lo puoi mettere in calendario.'}</span>`;
+  if (!d.esito && !puoFirmare(d)) return `<span class="small muted">${cons ? 'Il consuntivo lo firmano il titolare o l\'amministrazione.' : 'Il preventivo lo accetta e lo firma il titolare: la data la puoi già chiedere: la confermo quando è firmato.'}</span>`;
   if (!d.esito) return `<button type="button" class="btn primary" data-act="rivFirma" data-id="${id}">${svg('check', 'i')} Accetto e firmo</button>
     <button type="button" class="btn" data-act="${cons ? 'rivConsEsito' : 'rivPrevEsito'}" data-arg="${cons ? 'variazione' : 'rifiutato'}" data-id="${id}">${cons ? 'Chiedo una variazione' : 'Non accetto'}</button>`;
   const ok = d.esito === 'accettato';
@@ -908,7 +910,7 @@ function sheetFirmaRiv(d) {
 function esitoPrevRiv(d) {
   if (!d || !('esito' in d)) return '';
   if (d.esito) return `<div class="small esitoriv"><span class="chip ${d.esito === 'accettato' ? 'ok' : 'bad'}">${d.esito === 'accettato' ? (d.firma_path ? 'Accettato e firmato' : 'Accettato') : 'Non accettato'}</span>${d.firma_path ? ` <button type="button" class="linkbtn" data-act="rivApriFirmato" data-id="${esc(d.id)}">PDF firmato</button>` : ''}${d.esito_quando ? ' il ' + esc(quandoMod(d.esito_quando)) : ''}${d.esito_nota ? ` · <span class="muted">${esc(corto(d.esito_nota, 120))}</span>` : ''}</div>`;
-  if (!puoFirmare(d)) return '<div class="small muted esitoriv"><span class="chip">In attesa della firma del titolare</span> Quando è firmato lo puoi mettere in calendario.</div>';
+  if (!puoFirmare(d)) return '<div class="small muted esitoriv"><span class="chip">In attesa della firma del titolare</span> La data la puoi già chiedere: la confermo quando è firmato.</div>';
   return `<div class="row esitoriv"><button class="btn sm primary" data-act="rivFirmaApri" data-id="${esc(d.id)}" type="button">${svg('check', 'i')} Apri, accetto e firmo</button><button class="btn sm" data-act="rivPrevEsito" data-arg="rifiutato" data-id="${esc(d.id)}" type="button">Non lo accetto</button></div>`;
 }
 /** Sotto un consuntivo nella mia area: «Accetto» / «Chiedo una variazione di prezzo», oppure la risposta già data. */
