@@ -1749,7 +1749,8 @@ const pubPrev = p => ({ x: { cliente: p.cliente?.nome, clienteId: p.clienteId },
   data: p.data || TODAY, lavoro_id: p.id, kind: 'preventivi' });
 /** Quando salvi il preventivo nato da una richiesta, il rivenditore vede a che punto è; quando lo mandi, trova anche il PDF nella sua area. */
 async function aggiornaRichiestaPrev(d, id) {
-  if (!d.richiestaRiv || store.st.mode === 'demo') return;
+  if (store.st.mode === 'demo') return;
+  if (!d.richiestaRiv) return mandaPrevAlRiv(d, id);
   const t = totali(d, LIST());
   const fatto = d.stato !== 'bozza';
   const rich = ACC_PREV.L.find(r => r.id === d.richiestaRiv);
@@ -1775,6 +1776,21 @@ async function aggiornaRichiestaPrev(d, id) {
   if (fatto) toast(errore ? 'Preventivo salvato, ma il rivenditore non lo vede ancora: serve la connessione. Riapri il preventivo e salvalo di nuovo'
     : pdf ? 'Il rivenditore è avvisato e trova il preventivo in PDF nella sua area'
     : 'Il rivenditore è avvisato, ma il PDF non è arrivato nella sua area: riapri il preventivo e salvalo di nuovo');
+}
+/** Preventivo fatto a un rivenditore senza una sua richiesta: quando è «Inviato» il PDF va da solo nella sua cartella
+    (e si aggiorna ogni volta che lo salvi ancora come inviato). */
+async function mandaPrevAlRiv(d, id) {
+  if (d.stato !== 'inviato' || !GESTORE()) return;
+  try {
+    if (navigator.onLine) await caricaAccessi(true).catch(() => {});
+    const x = { cliente: d.cliente?.nome, clienteId: d.clienteId || trovaCliente(d.cliente?.nome)?.id };
+    const rivs = [...new Set(rivDiLavoro(x).map(m => gruppoDi(m.user_id)?.primo || m.user_id))];
+    if (!rivs.length) return;   // cliente che non ha l'area riservata: lo mandi tu (WhatsApp, Mail…)
+    await caricaImmagini();
+    const p = { id, ...d };
+    await pubblicaPdf({ ...pubPrev(p), bytes: creaPdfDoc('preventivo', p).bytes }, rivs);
+    toast(`Il preventivo è nella cartella di ${gruppoDi(rivs[0])?.nome || d.cliente?.nome || 'rivenditore'}: gli arriva l'avviso`);
+  } catch (e) { console.warn(e); toast('Preventivo salvato, ma non sono riuscito a metterlo nella cartella del rivenditore: riaprilo e salvalo di nuovo'); }
 }
 /** Toglie dall'area dei rivenditori il PDF di un preventivo eliminato. */
 async function togliPdfPrev(id) {
