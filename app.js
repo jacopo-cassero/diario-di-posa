@@ -360,6 +360,13 @@ async function confermaPren(p) {
   const base = { cliente: chi, indirizzo: p.indirizzo || '', telefono: p.telefono || '', prenotazioneId: p.id, clienteFinale: p.cliente || '', riferimento: p.cliente || '', amm: 'da_cons', ...(sedeDi(r) ? { sede: sedeDi(r) } : {}), ...(p.scheda?.forse ? { forse: true } : {}) };
   base.clienteId = dcr.id || assicuraCliente(chi, { tipo: 'rivenditore', telefono: r.telefono, email: r.email });
   if (base.clienteFinale && stessoCliente(base.clienteFinale, '', chi, '')) { base.clienteFinale = ''; base.riferimento = ''; }
+  const intE = s.modo === 'intervento' && S.interventi.find(x => x.id === s.interventoId && !x.dataProg);
+  if (intE) {
+    store.put('interventi', intE.id, { ...stripId(intE), dataProg: p.data, stato: 'programmato', prenotazioneId: p.id, ...(p.scheda?.forse ? { forse: true } : {}), ...(s.note ? { note: [intE.note, `Dal rivenditore: ${s.note}`].filter(Boolean).join('\n') } : {}) });
+    const { error } = await store.tabella('prenotazioni').update({ stato: 'confermata', lavoro_id: intE.id, aggiornato: new Date().toISOString() }).eq('id', p.id);
+    if (error) { store.put('interventi', intE.id, stripId(intE)); throw Object.assign(error, { userMsg: 'Non sono riuscito a confermare, riprova' }); }
+    toast('Confermata: intervento in calendario'); return;
+  }
   let kind, d;
   const pvE = s.modo === 'esistente' && S.preventivi.find(x => x.id === s.preventivoId);
   if (p.tipo === 'posa' && pvE) { kind = 'lavori'; d = { ...datiDaPrev(pvE), ...base, cliente: pvE.cliente?.nome || base.cliente, indirizzo: pvE.cantiere || base.indirizzo, riferimento: pvE.riferimento || base.riferimento || '', data: p.data, dataFine: p.data_fine > p.data ? p.data_fine : '', soloFeriali: true, calcolo: 'pezzo', importo: totPrev(pvE).imponibile, note: [pvE.oggetto, s.note].filter(Boolean).join(' – ') }; }
@@ -408,6 +415,7 @@ async function caricaRiv(forza) {
     if (forza || !RIV.lavori) {
       try { RIV.lavori = await store.rpc('lavori_rivenditore', { da: piuGiorni(TODAY, -400), a: piuGiorni(TODAY, 400) }) || []; }
       catch { RIV.lavori = RIV.lavori || []; }
+      try { RIV.daProg = await store.rpc('da_programmare_rivenditore') || []; } catch { RIV.daProg = RIV.daProg || []; }
     }
   } catch (e) { console.warn(e); RIV.err = e.userMsg || 'Non riesco a leggere il calendario: controlla la rete.'; }
   RIV.carico = true; RIV.t = Date.now(); render(); void A;
@@ -577,12 +585,12 @@ function sheetDividiGiorno(l, g) {
   }, { saveLabel: 'Crea il cantiere' });
 }
 function listaLavoriRiv() {
-  const L = RIV.lavori || []; if (!L.length) return '';
+  const L = RIV.lavori || []; if (!L.length) return listaDaProgRiv();
   const fine = l => l.dataFine && l.dataFine > l.data ? l.dataFine : l.data;
   const prossimi = L.filter(l => fine(l) >= TODAY).sort((a, b) => a.data.localeCompare(b.data));
   const passati = L.filter(l => fine(l) < TODAY).sort((a, b) => b.data.localeCompare(a.data));
   void passati;
-  return `<section class="stack"><h3>I tuoi lavori in programma</h3>
+  return `${listaDaProgRiv()}<section class="stack"><h3>I tuoi lavori in programma</h3>
     <div class="small muted">Le pose e gli interventi in programma a tuo nome nel mio calendario. Tocca un lavoro (o il giorno nel calendario) per vedere la programmazione e correggere cliente, indirizzo e telefono.</div>
     ${prossimi.map(cardLavRiv).join('') || '<div class="empty small">Nessun lavoro in programma.</div>'}
     ${passati.length ? `<div class="small muted">I lavori conclusi li trovi in «I tuoi documenti», con il rapporto in PDF.</div>` : ''}
@@ -600,16 +608,28 @@ function cardMiaPren(p) {
     ${p.risposta ? `<div class="small">Risposta: ${esc(p.risposta)}</div>` : ''}
     ${p.stato === 'richiesta' && !soloGuarda() ? `<div class="row"><button class="linkbtn small" data-act="rivCambiaPren" data-id="${p.id}" type="button">Cambia le date</button><button class="linkbtn small" data-act="rivAnnulla" data-id="${p.id}" type="button">Annulla la richiesta</button></div>` : ''}</div>`;
 }
-async function inviaPrenRiv(da, a, scheda, docs) {
-  const nuova = await store.rpc('prenota', { da, a, tipo: 'posa', cliente: '', indirizzo: '', telefono: '', scheda });
+async function inviaPrenRiv(da, a, scheda, docs, tipo = 'posa', extra = {}) {
+  const nuova = await store.rpc('prenota', { da, a, tipo, cliente: extra.cliente || '', indirizzo: extra.indirizzo || '', telefono: extra.telefono || '', scheda });
   RIV.da = RIV.a = '';
   let msg = 'Richiesta inviata: la data è in forse per te finché non la accetto';
   if (docs.length) {
     const perse = typeof nuova === 'string' && nuova ? await caricaFileCant(nuova, [], docs) : docs.length;
     msg = perse ? `Richiesta inviata, ma ${perse} file non sono stati caricati: aggiungili dal lavoro quando è confermato` : `Richiesta inviata con ${docs.length} file: la data è in forse per te`;
   }
-  pDocs = []; toast(msg);
+  pDocs = []; RIV.perInt = ''; toast(msg);
   await caricaRiv(true);
+}
+/** Interventi da programmare (cose da completare): li vede il rivenditore, e chiede lui la data se vuole. */
+const intDataChiesta = id => (RIV.mie || []).some(p => p.scheda?.interventoId === id && !['rifiutata', 'annullata', 'confermata'].includes(p.stato));
+function listaDaProgRiv() {
+  const L = RIV.daProg || []; if (!L.length) return '';
+  return `<section class="stack"><h3>Da programmare (${L.length})</h3>
+    <div class="small muted">Lavori da completare o interventi ancora senza data. Li metto io in calendario, oppure scegli tu il giorno.</div>
+    ${L.map(l => `<div class="card"><div class="row between"><span class="t">${esc(l.riferimento || 'Intervento')}</span>${intDataChiesta(l.id) ? '<span class="chip warn">Data chiesta</span>' : '<span class="chip in">Da programmare</span>'}</div>
+      ${l.indirizzo ? `<div class="meta"><span>${svg('pin', 'i')} ${esc(l.indirizzo)}</span></div>` : ''}
+      ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}${l.note ? `<div class="small muted prewrap">${esc(l.note)}</div>` : ''}
+      ${!soloGuarda() && !intDataChiesta(l.id) ? `<div class="row"><button class="btn sm" data-act="rivPerInt" data-id="${esc(l.id)}" type="button">${svg('cal', 'i')} Scegli la data</button></div>` : ''}</div>`).join('')}
+  </section>`;
 }
 /** I miei preventivi che posso mettere in calendario: non rifiutati e non ancora prenotati. */
 function prevPrenotabili() {
@@ -621,16 +641,21 @@ function prevPrenotabili() {
 async function sheetPrenota() {
   const da = RIV.da, a = RIV.a || RIV.da;
   if (!RIV.listinoCarico) { try { await caricaListinoRiv(); } catch {} }
-  const prevOk = prevPrenotabili();
+  const prevOk = prevPrenotabili(), intOk = (RIV.daProg || []).filter(l => !intDataChiesta(l.id)), perInt = intOk.some(l => l.id === RIV.perInt) ? RIV.perInt : '';
   svuotaRvFoto(); rvMax = MAX_FOTO_CANT; pDocs = [];
   openSheet('Chiedi la data', `
     <div class="notice small"><b>${a > da ? `Dal ${fmtD(da, { day: 'numeric', month: 'long' })} al ${fmtD(a, { day: 'numeric', month: 'long' })}` : fmtD(da, { weekday: 'long', day: 'numeric', month: 'long' })}</b> · la data resta <b>in forse per te</b> finché non la accetto: nessun altro la può chiedere.</div>
     <div class="fieldset"><span class="fs-t">Per cosa</span>
-      <label class="radiorow"><input type="radio" name="pmodo" value="preventivo" checked><span><b>Un lavoro nuovo da preventivare</b><small>Scrivi cosa c'è da fare: ti preparo il preventivo per questa data.</small></span></label>
+      ${intOk.length ? `<label class="radiorow"><input type="radio" name="pmodo" value="intervento" ${perInt ? 'checked' : ''}><span><b>Un lavoro da programmare</b><small>Una cosa da completare o un intervento che è già nella tua lista «Da programmare».</small></span></label>` : ''}
+      <label class="radiorow"><input type="radio" name="pmodo" value="preventivo" ${perInt ? '' : 'checked'}><span><b>Un lavoro nuovo da preventivare</b><small>Scrivi cosa c'è da fare: ti preparo il preventivo per questa data.</small></span></label>
       ${prevOk.length ? `<label class="radiorow"><input type="radio" name="pmodo" value="esistente"><span><b>Un preventivo che ti ho già fatto</b><small>Scegli uno dei preventivi che ti ho mandato: diventa il cantiere di questa data.</small></span></label>` : ''}
       <label class="radiorow"><input type="radio" name="pmodo" value="affiancamento"><span><b>Affiancamento a ore</b><small>Vengo a lavorare insieme ai tuoi ragazzi: la giornata è a tariffa oraria.</small></span></label>
     </div>
-    <div id="pPrev" class="stack">
+    <div id="pInt" class="stack" ${perInt ? '' : 'hidden'}>
+      ${F('Quale *', `<select id="f_pint" name="pint">${intOk.length > 1 ? '<option value="">Scegli…</option>' : ''}${intOk.map(l => `<option value="${esc(l.id)}" ${l.id === perInt ? 'selected' : ''}>${esc(l.riferimento || 'Intervento')}${l.cosa ? ' · ' + esc(l.cosa.replace(/\s+/g, ' ').slice(0, 60)) : ''}</option>`).join('')}</select>`)}
+      ${F('Note (facoltative)', `<textarea id="f_pnotaint" name="pnotaint" rows="2" placeholder="Es. il cliente c'è solo al mattino"></textarea>`)}
+    </div>
+    <div id="pPrev" class="stack" ${perInt ? 'hidden' : ''}>
       ${F('Lavoro da fare *', `<textarea id="f_pdescr" name="pdescr" rows="4" placeholder="Es. 5 porte interne da montare in via Roma 12, smontaggio delle vecchie, coprifili…"></textarea>`)}
     </div>
     <div id="pEsist" class="stack" hidden>
@@ -648,8 +673,14 @@ async function sheetPrenota() {
       <label class="btn sm" id="pDocPiu">${svg('doc', 'i')} Aggiungi documenti o foto<input type="file" id="pDocIn" accept="${ACCETTA_DOC},image/*" multiple hidden></label></div>
     <div class="small muted">* obbligatorio</div>`,
   async fd => {
-    const modo = ['affiancamento', 'esistente'].includes(fd.get('pmodo')) ? fd.get('pmodo') : 'preventivo';
+    const modo = ['affiancamento', 'esistente', 'intervento'].includes(fd.get('pmodo')) ? fd.get('pmodo') : 'preventivo';
     const scheda = { modo };
+    if (modo === 'intervento') {
+      const l = intOk.find(x => x.id === fd.get('pint'));
+      if (!l) throw Object.assign(new Error('int'), { userMsg: 'Scegli quale lavoro' });
+      Object.assign(scheda, { interventoId: l.id, descrizione: l.cosa || 'Lavoro da completare', note: String(fd.get('pnotaint') || '').trim() });
+      return inviaPrenRiv(da, a, scheda, [...pDocs], 'intervento', { cliente: l.riferimento || '', indirizzo: l.indirizzo || '' });
+    }
     if (modo === 'preventivo') {
       scheda.descrizione = String(fd.get('pdescr') || '').trim();
       if (!scheda.descrizione) throw Object.assign(new Error('descr'), { userMsg: 'Scrivi il lavoro da fare: mi serve per il preventivo' });
@@ -672,7 +703,7 @@ async function sheetPrenota() {
   }, { saveLabel: 'Invia la richiesta' });
   document.querySelectorAll('#sheetBody input[name="pmodo"]').forEach(r => r.addEventListener('change', () => {
     const m = document.querySelector('#sheetBody input[name="pmodo"]:checked')?.value;
-    $('#pPrev').hidden = m !== 'preventivo'; $('#pAff').hidden = m !== 'affiancamento'; $('#pEsist').hidden = m !== 'esistente';
+    $('#pPrev').hidden = m !== 'preventivo'; $('#pAff').hidden = m !== 'affiancamento'; $('#pEsist').hidden = m !== 'esistente'; if ($('#pInt')) $('#pInt').hidden = m !== 'intervento';
   }));
   const etichetta = () => {
     const m = document.querySelector('#sheetBody input[name="pmodo"]:checked')?.value, d = prevOk.find(x => x.id === $('#f_pprev')?.value);
@@ -2021,6 +2052,7 @@ document.addEventListener('click', async e => {
       RIV.a = arg; render(); break;
     }
     case 'rivAggiorna': await caricaRiv(true); toast('Calendario aggiornato'); break;
+    case 'rivPerInt': { RIV.perInt = id; RIV.da = RIV.a = ''; render(); toast('Tocca il giorno nel calendario: poi «Chiedi la data»'); window.scrollTo({ top: 0, behavior: 'smooth' }); break; }
     case 'rivLav': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === arg); if (l) sheetLavRiv(l); break; }
     case 'rivLavMod': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === arg); if (l) sheetLavRiv(l, true); break; }
     case 'rivCambiaDate': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (l) sheetCambiaDate({ tipo: l.kind, id: l.id, da: l.data, a: l.dataFine || l.data, intervento: l.kind === 'interventi', titolo: l.riferimento || '' }); break; }
@@ -2470,7 +2502,30 @@ function boxNoteSospesi(x) {
     <div class="small"><b>Da completare</b> <span class="muted">· spunta quando l'hai fatto</span></div>
     <div id="sospRows" class="stack">${L.map(rigaSospeso).join('')}</div>
     <button type="button" class="btn sm" data-act="sospAdd">${svg('plus', 'i')} Aggiungi cosa da completare</button>
+    <div class="small muted">${x.sospInt && S.interventi.some(i => i.id === x.sospInt && !['completato', 'annullato'].includes(i.stato)) ? 'C\'è già l\'intervento da programmare per completarle (in Interventi): si aggiorna da solo.' : 'Quando scrivi una cosa da completare creo da solo l\'intervento da programmare, e il rivenditore lo vede.'}</div>
   </div>`;
+}
+/** Cose da completare ancora aperte → un intervento «da programmare» collegato, creato e tenuto aggiornato da solo. */
+function intDaSospesiAuto(kind, id) {
+  const src = S[kind]?.find(x => x.id === id); if (!src || src.esempio) return;
+  const ap = sospesiAperti(src), cur = src.sospInt && S.interventi.find(i => i.id === src.sospInt);
+  const aperto = cur && !['completato', 'annullato'].includes(cur.stato);
+  const descr = `Da completare${kind === 'lavori' ? ` (posa del ${fmtD(src.data, { day: 'numeric', month: 'short' })})` : ''}:\n${ap.map(r => '- ' + r.t).join('\n')}`;
+  const daSospesiDi = { kind, id, voci: ap.map(r => r.t) };
+  if (!ap.length) {
+    // tolte tutte le cose da completare: se l'intervento l'avevo creato io e non ha ancora una data, lo tolgo
+    if (aperto && cur.autoSosp && !cur.dataProg && cur.descrizione === cur.descrAuto) { store.drop('interventi', cur.id); store.put(kind, id, { ...stripId(src), sospInt: '' }); }
+    return;
+  }
+  if (aperto) {
+    if (cur.autoSosp && cur.descrizione === cur.descrAuto && cur.descrizione !== descr) store.put('interventi', cur.id, { ...stripId(cur), descrizione: descr, descrAuto: descr, daSospesiDi });
+    return;
+  }
+  const nid = store.put('interventi', null, { cliente: src.cliente || '', clienteId: src.clienteId || '', telefono: src.telefono || '', indirizzo: src.indirizzo || '',
+    riferimento: rifDi(src), cantiereId: kind === 'lavori' ? src.id : (src.cantiereId || ''), ...(src.sede ? { sede: src.sede } : {}), ...(src.clienteFinale ? { clienteFinale: src.clienteFinale } : {}),
+    descrizione: descr, descrAuto: descr, autoSosp: true, daSospesiDi, urgenza: 'normale', stato: 'aperto', data: TODAY, dataProg: '', amm: 'da_cons', note: '', sospesi: [], righe: [], materiali: [], allegati: [] });
+  store.put(kind, id, { ...stripId(S[kind].find(x => x.id === id)), sospInt: nid });
+  setTimeout(() => toast('Creato l\'intervento da programmare per completare: lo trovi in Interventi'), 50);
 }
 const leggiSospesi = () => [...document.querySelectorAll('#sospRows .sosprow')].map(r => ({ t: r.querySelector('.sospT').value.trim(), fatto: r.querySelector('.sospF').checked })).filter(r => r.t);
 /** Riga sulle schede: note e cose ancora da completare. */
@@ -3752,6 +3807,8 @@ document.addEventListener('change', segnaModifica, true);
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('#sheet [data-act]');
   if (b && b.dataset.act !== 'del') salvaAuto();
+  // tasti dentro il modulo (togli una riga, aggiungi una cosa da completare…): dopo il tasto salvo anche quella modifica
+  if (b && sheetAuto && b.closest('#sheetForm')) setTimeout(() => { if (sheetAuto) { autoSporco = true; clearTimeout(autoT); autoT = setTimeout(salvaAuto, 1500); } }, 0);
 }, true);
 // app chiusa o messa in background: salvo subito
 document.addEventListener('visibilitychange', () => { if (document.hidden) salvaAuto(); });
@@ -3920,6 +3977,7 @@ function togliGiornoLocale(l, g) {
   return cont;
 }
 function sheetLav(l, prefill) {
+  if (l?.id && !prefill && sospesiAperti(l).length) { intDaSospesiAuto('lavori', l.id); l = S.lavori.find(x => x.id === l.id) || l; }
   if (l && !prefill && cantiereChiuso(l) && UI.schedaCompleta !== l.id) return sheetChiuso('lavori', l);
   const isNew = !l; l = l || { data: UI.day, amm: 'da_cons', calcolo: 'pezzo', ...(prefill || {}) };
   OG_PRIMA = { ...(l.orariGiorni || {}) };
@@ -3996,6 +4054,7 @@ function sheetLav(l, prefill) {
     if (isNew && l.prenotazioneId) d.prenotazioneId = l.prenotazioneId;
     const id = store.put('lavori', isNew ? null : l.id, d);
     // posa nata dal preventivo di una richiesta di data: la richiesta si conferma con questa posa (e la data con lei)
+    intDaSospesiAuto('lavori', id);
     if (isNew && d.prenotazioneId && store.st.mode !== 'demo') store.tabella('prenotazioni').update({ stato: 'confermata', lavoro_id: id, data: d.data, data_fine: d.dataFine || d.data, aggiornato: new Date().toISOString() }).eq('id', d.prenotazioneId).eq('stato', 'richiesta').then(() => caricaAccessi(true), e => console.warn(e));
     if (fd.get('prevColl')) collegaPrevLavoro(fd.get('prevColl'), 'lavori', id);
     if (!isNew && (l.data !== d.data || (l.dataFine || '') !== (d.dataFine || ''))) spostaPrenotazioniDi(id, d.data, d.dataFine);
@@ -4032,6 +4091,7 @@ function cambiaCalcolo(modo) {
 
 /* intervento */
 function sheetInt(i, day, prefill) {
+  if (i?.id && !prefill && !i.autoSosp && sospesiAperti(i).length) { intDaSospesiAuto('interventi', i.id); i = S.interventi.find(x => x.id === i.id) || i; }
   if (i && !prefill && cantiereChiuso(i) && UI.schedaCompleta !== i.id) return sheetChiuso('interventi', i);
   const isNew = !i; i = i || { data: TODAY, dataProg: day || '', stato: day ? 'programmato' : 'aperto', urgenza: 'normale', amm: 'da_cons', ...(prefill || {}) };
   sheetFiles = [...(i.allegati || [])];
@@ -4068,6 +4128,7 @@ function sheetInt(i, day, prefill) {
     if (!d.dataProg && d.stato === 'programmato') d.stato = 'aperto';
     d.note = String(fd.get('note') || '').trim(); d.sospesi = leggiSospesi();
     if (i.daSospesiDi) d.daSospesiDi = i.daSospesiDi;
+    if (i.autoSosp) { d.autoSosp = true; d.descrAuto = i.descrAuto; }
     if (i.esempio) d.esempio = true;
     d.clienteId = assicuraCliente(d.cliente, { telefono: d.telefono });
     conSquadra('interventi', isNew ? null : i.id, d, fd);
@@ -4081,6 +4142,7 @@ function sheetInt(i, day, prefill) {
       if (d.stato === 'completato') agg.sospesi = (src.sospesi || []).map(r => (o.voci || []).includes(r.t) ? { ...r, fatto: true } : r);
       store.put(o.kind, src.id, agg);
     }
+    if (!d.autoSosp) intDaSospesiAuto('interventi', idInt);
     if (fd.get('prevColl')) collegaPrevLavoro(fd.get('prevColl'), 'interventi', idInt);
     if (!isNew && d.dataProg && d.dataProg !== i.dataProg) spostaPrenotazioniDi(idInt, d.dataProg, d.dataProg);
     if (!isNew && d.stato === 'annullato' && i.stato !== 'annullato') annullaPrenotazioniDi(idInt);
