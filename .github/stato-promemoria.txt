@@ -1,13 +1,17 @@
-2026-12-10T07:49:21.217Z
+2026-12-10T17:08:29.950Z
 SUPABASE_URL: presente (40 caratteri, inizia con "https://uolc…")
 SUPABASE_SERVICE_ROLE_KEY: presente (41 caratteri, inizia con "sb_…")
 VAPID_PUBLIC_KEY: presente (87 caratteri, inizia con "BHJ…")
 VAPID_PRIVATE_KEY: presente (43 caratteri, inizia con "yUG…")
 VAPID_SUBJECT: presente
-2026-12-10 ore 8: 6 dispositivi, 4 utenti
+2026-12-10 ore 18: 6 dispositivi, 4 utenti
 Notifica inviata a un dispositivo Apple
 Notifica inviata a un dispositivo Apple
 Lavori modificati dai rivenditori: 1 avviso
-Promemoria mattino: 4 voci
 Notifica inviata a un dispositivo Apple
+Notifica inviata a un dispositivo
+Rivenditore avvisato: preventivo aggiornato da firmare
 Notifica inviata a un dispositivo Apple
+Notifica inviata a un dispositivo
+Rivenditore avvisato: preventivo da firmare
+Niente da mandare adesso per un utente
