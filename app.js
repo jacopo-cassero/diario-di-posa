@@ -496,24 +496,27 @@ function notaInstHtml(l) {
     ${altri.length ? `<div class="files">${altri.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="rivAllFile" ${rif} data-arg="${i}">${esc(f.nome || 'File')}</button></div>`).join('')}</div>` : ''}
   </div>`;
 }
+const trovaLavRiv = (id, kind) => [...(RIV.lavori || []), ...(RIV.daProg || [])].find(x => x.id === id && x.kind === kind);
+/** Chi può correggere: gli interventi sempre (anche fatti o da programmare), le pose solo finché sono da fare. */
+const puoModRiv = l => RIV.lavModOk !== false && !soloGuarda() && l.stato !== 'annullato' && (l.kind === 'interventi' || lavDaFare(l));
 function sheetLavRiv(l, modifica = false) {
   const nome = l.kind === 'lavori' ? 'Posa' : 'Intervento';
-  const quando = l.dataFine && l.dataFine > l.data ? `Dal ${fmtD(l.data, { weekday: 'short', day: 'numeric', month: 'short' })} al ${fmtD(l.dataFine, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(l.data, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const ora = testoOrario(l), puo = lavDaFare(l) && RIV.lavModOk !== false && !soloGuarda();
+  const quando = !l.data ? (l.daProgrammare ? 'Da programmare: ancora senza data' : 'Senza data') : l.dataFine && l.dataFine > l.data ? `Dal ${fmtD(l.data, { weekday: 'short', day: 'numeric', month: 'short' })} al ${fmtD(l.dataFine, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(l.data, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const ora = l.data ? testoOrario(l) : '', puo = puoModRiv(l);
   const mappa = l.indirizzo ? `https://maps.google.com/?q=${encodeURIComponent(l.indirizzo)}` : '';
   if (modifica && puo) {
     openSheet(`Correggi ${nome.toLowerCase()}`, `
-      <div class="small muted">${esc(quando)}${ora ? ' · ' + esc(ora) : ''}. Correggi i dati del cliente e le note: l'installatore riceve l'avviso e vede che cosa hai cambiato. Per le date usa «Le giornate» nella scheda.</div>
+      <div class="small muted">${esc(quando)}${ora ? ' · ' + esc(ora) : ''}. Inserisci o correggi i dati del cliente e le note: l'installatore riceve l'avviso e vede che cosa hai cambiato.${l.data ? ' Per le date usa «Le giornate» nella scheda.' : ''} Foto e documenti li aggiungi nella scheda.</div>
       ${F('Cliente finale', inp('lr_rif', l.riferimento || '', 'text', 'placeholder="Es. Sig. Rossi"'))}
       ${F('Indirizzo del cantiere', inp('lr_ind', l.indirizzo || '', 'text', 'placeholder="Comune e indirizzo"'))}
       ${F('Telefono del cliente', inp('lr_tel', l.telefono || '', 'tel', 'placeholder="Facoltativo"'))}
       ${'noteRiv' in l ? F('Note per l\'installazione', `<textarea name="lr_note" id="f_lr_note" rows="4" maxlength="2000" placeholder="Es. citofono Rossi, scarico dal cortile, vetri già in cantiere">${esc(l.noteRiv || '')}</textarea>`) : ''}`,
     async fd => {
       const dati = { riferimento: String(fd.get('lr_rif') || '').trim(), indirizzo: String(fd.get('lr_ind') || '').trim(), telefono: String(fd.get('lr_tel') || '').trim(), ...('noteRiv' in l ? { noteRiv: String(fd.get('lr_note') || '').trim() } : {}) };
-      if (!dati.indirizzo) throw Object.assign(new Error('vuoto'), { userMsg: 'Scrivi l\'indirizzo del cantiere' });
+      if (!dati.indirizzo && !l.daProgrammare) throw Object.assign(new Error('vuoto'), { userMsg: 'Scrivi l\'indirizzo del cantiere' });
       let esito;
       try { esito = await store.rpc('modifica_lavoro_rivenditore', { tipo: l.kind, lavoro: l.id, dati }); }
-      catch (e) { if (/find the function|schema cache|does not exist/i.test(e.message || '')) { RIV.lavModOk = false; e.userMsg = 'La modifica dei lavori non è ancora attiva: avvisa l\'installatore.'; } throw e; }
+      catch (e) { if (/find the function|schema cache|does not exist/i.test(e.message || '')) { RIV.lavModOk = false; e.userMsg = 'La modifica dei lavori non è ancora attiva: avvisa l\'installatore.'; } else if (/già stato fatto|passato/.test(e.message || '')) e.userMsg = l.kind === 'interventi' ? 'Non è ancora attivo per gli interventi già fatti o da programmare: avvisa l\'installatore.' : e.message; throw e; }
       if (esito === 'uguale') { toast('Non hai cambiato niente'); return; }
       Object.assign(l, dati, { modificato: new Date().toISOString() });
       toast('Dati aggiornati: l\'installatore è avvisato'); caricaRiv(true);
@@ -532,15 +535,17 @@ function sheetLavRiv(l, modifica = false) {
         <div><div class="small muted">Telefono</div>${l.telefono ? `<a href="tel:${esc(l.telefono.replace(/\s+/g, ''))}">${esc(l.telefono)}</a>` : '—'}</div>
         ${l.modificato ? `<div class="small muted">Dati corretti da te il ${quandoMod(l.modificato)}</div>` : ''}
       </div>
+      ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' || soloGuarda() ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
       ${(l.voci || []).length || l.cosa ? `<div class="fieldset"><span class="fs-t">${l.kind === 'lavori' ? 'Cosa si posa' : 'Cosa si fa'}</span>
         ${(l.voci || []).length ? `<ul class="small">${l.voci.map(v => `<li>${v.qta != null && v.qta !== '' ? esc(num(n2(v.qta))) + (v.unita && v.unita !== 'pz' ? ' ' + esc(v.unita) : '') + ' × ' : ''}${esc(v.descr || '')}</li>`).join('')}</ul>` : ''}
         ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}</div>` : ''}
       ${notaInstHtml(l)}
       ${l.noteRiv ? `<div class="fieldset"><span class="fs-t">Le tue note per l'installazione</span><div class="small prewrap">${esc(l.noteRiv)}</div></div>` : ''}
-      ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' || soloGuarda() ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
       ${(l.sospesi || []).length ? `<div class="sospcard"><b>Da completare</b><ul>${l.sospesi.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
       ${puo && l.stato !== 'annullato' && (l.kind === 'interventi' ? (l.data || '') > TODAY : l.data > TODAY || (l.dataFine || '') > TODAY) ? giornateRivHtml(l) : ''}
-      ${puo ? `<button class="btn" data-act="rivLavMod" data-id="${esc(l.id)}" data-arg="${esc(l.kind)}" type="button">${'noteRiv' in l ? 'Correggi cliente, indirizzo, telefono e note' : 'Correggi cliente, indirizzo o telefono'}</button>`
+      ${l.daProgrammare && !soloGuarda() && !intDataChiesta(l.id) ? `<button class="btn primary" data-act="rivPerInt" data-id="${esc(l.id)}" type="button">${svg('cal', 'i')} Scegli la data</button>` : ''}
+      ${l.daProgrammare && intDataChiesta(l.id) ? '<div class="small muted">Hai già chiesto una data: aspetta che la confermi.</div>' : ''}
+      ${puo ? `<button class="btn" data-act="rivLavMod" data-id="${esc(l.id)}" data-arg="${esc(l.kind)}" type="button">${'noteRiv' in l ? 'Inserisci o correggi cliente, indirizzo, telefono e note' : 'Correggi cliente, indirizzo o telefono'}</button>`
         : soloGuarda() ? '<div class="small muted">Solo consultazione: le modifiche le fa chi gestisce i cantieri.</div>' : lavDaFare(l) ? '' : '<div class="small muted">Lavoro già fatto: per correzioni chiama l\'installatore.</div>'}
     </div>`, null);
 }
@@ -624,8 +629,8 @@ const intDataChiesta = id => (RIV.mie || []).some(p => p.scheda?.interventoId ==
 function listaDaProgRiv() {
   const L = RIV.daProg || []; if (!L.length) return '';
   return `<section class="stack"><h3>Da programmare (${L.length})</h3>
-    <div class="small muted">Lavori da completare o interventi ancora senza data. Li metto io in calendario, oppure scegli tu il giorno.</div>
-    ${L.map(l => `<div class="card"><div class="row between"><span class="t">${esc(l.riferimento || 'Intervento')}</span>${intDataChiesta(l.id) ? '<span class="chip warn">Data chiesta</span>' : '<span class="chip in">Da programmare</span>'}</div>
+    <div class="small muted">Lavori da completare o interventi ancora senza data. Toccane uno per aprirlo e inserire dati, note, foto e documenti. Li metto io in calendario, oppure scegli tu il giorno.</div>
+    ${L.map(l => `<div class="card tap" data-act="rivLav" data-id="${esc(l.id)}" data-arg="interventi" role="button" tabindex="0"><div class="row between"><span class="t">${esc(l.riferimento || 'Intervento')}</span>${intDataChiesta(l.id) ? '<span class="chip warn">Data chiesta</span>' : '<span class="chip in">Da programmare</span>'}</div>
       ${l.indirizzo ? `<div class="meta"><span>${svg('pin', 'i')} ${esc(l.indirizzo)}</span></div>` : ''}
       ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}${l.note ? `<div class="small muted prewrap">${esc(l.note)}</div>` : ''}
       ${!soloGuarda() && !intDataChiesta(l.id) ? `<div class="row"><button class="btn sm" data-act="rivPerInt" data-id="${esc(l.id)}" type="button">${svg('cal', 'i')} Scegli la data</button></div>` : ''}</div>`).join('')}
@@ -2053,8 +2058,8 @@ document.addEventListener('click', async e => {
     }
     case 'rivAggiorna': await caricaRiv(true); toast('Calendario aggiornato'); break;
     case 'rivPerInt': { RIV.perInt = id; RIV.da = RIV.a = ''; render(); toast('Tocca il giorno nel calendario: poi «Chiedi la data»'); window.scrollTo({ top: 0, behavior: 'smooth' }); break; }
-    case 'rivLav': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === arg); if (l) sheetLavRiv(l); break; }
-    case 'rivLavMod': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === arg); if (l) sheetLavRiv(l, true); break; }
+    case 'rivLav': { const l = trovaLavRiv(id, arg); if (l) sheetLavRiv(l); break; }
+    case 'rivLavMod': { const l = trovaLavRiv(id, arg); if (l) sheetLavRiv(l, true); break; }
     case 'rivCambiaDate': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (l) sheetCambiaDate({ tipo: l.kind, id: l.id, da: l.data, a: l.dataFine || l.data, intervento: l.kind === 'interventi', titolo: l.riferimento || '' }); break; }
     case 'rivCambiaPren': { const p = (RIV.mie || []).find(x => x.id === id); if (p) sheetCambiaDate({ tipo: 'prenotazione', id: p.id, da: p.data, a: p.data_fine }); break; }
     case 'rivDividi': { const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (l) sheetDividiGiorno(l, arg); break; }
