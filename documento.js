@@ -214,6 +214,7 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
     }
   }
 
+  notaPiede(pdf, y + 8, doc.notaPiede, nuovaPagina);
   // Piè di pagina su tutte le pagine
   const n = pdf.pageNo;
   for (let p = 1; p <= n; p++) {
@@ -225,6 +226,16 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
     if (n > 1) pdf.text(105, 290, `Pagina ${p} di ${n}`, { size: 7, color: C.grigio, align: 'center' });
   }
   return pdf.output({ title: `${prev ? 'Preventivo' : 'Consuntivo'} ${doc.numero || ''} ${cli.nome || ''}`.trim(), author: az.ragioneSociale });
+}
+
+/** Nota a piè di pagina: riquadro in fondo all'ultima pagina, sopra i dati dell'azienda (se non c'è spazio va su una pagina nuova). */
+function notaPiede(pdf, y, testo, nuovaPagina) {
+  const t = String(testo || '').replace(/\r/g, '').trim(); if (!t) return;
+  const size = 8.8, lh = size * 1.35 / (72 / 25.4), righe = pdf.wrap(t, LARG - 8, size);
+  const h = 3.4 + righe.length * lh + 1.2, top = BOTTOM + 4 - h;
+  if (y + 2 > top) nuovaPagina();
+  pdf.rect(X0, top, LARG, h, { fill: '#FBF5EA', stroke: '#E9AB3C', width: 0.3 });
+  pdf.paragraph(X0 + 4, top + 4.4, t, LARG - 8, { size, color: '#222222' });
 }
 
 /** Trasforma una posa o un intervento del calendario nel documento del consuntivo. */
@@ -243,6 +254,7 @@ export function docDaLavoro(x, tipoLavoro, azienda) {
     urgenzaPct: x.urgenzaPct,
     iva: x.iva ?? (azienda && azienda.ivaPredefinita) ?? '22',
     note: x.note || '',
+    notaPiede: x.notaPiede || '',
   };
 }
 
@@ -475,6 +487,7 @@ export function creaRapporto({ r, azienda = AZIENDA_BASE, listino = LISTINO_BASE
 
   const altri = (r.allegati || []).filter(Boolean);
   if (altri.length) { sezione('ALTRI ALLEGATI'); testo(altri.map(a => '- ' + a).join('\n'), { size: 8.5 }); }
+  notaPiede(pdf, y + 4, r.notaPiede, nuovaPagina);
 
   // Piè di pagina
   const n = pdf.pageNo;

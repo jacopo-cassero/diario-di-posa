@@ -2529,6 +2529,7 @@ function boxNoteSospesi(x) {
   const L = x.sospesi || [];
   return `<div class="fieldset stack"><span class="fs-t">Note e cose da completare</span>
     ${F('Note', `<textarea id="f_note" name="note" rows="3" placeholder="Annotazioni sul lavoro, accordi con il cliente, cose da ricordare">${esc(x.note || '')}</textarea>`)}
+    ${F('Note a piè di pagina (rapporto e consuntivo)', `<textarea id="f_notaPiede" name="notaPiede" rows="2" placeholder="Per il cliente: escono in fondo al PDF. Es. non lavare i vetri prima di 48 ore">${esc(x.notaPiede || '')}</textarea>`)}
     <div class="small"><b>Da completare</b> <span class="muted">· spunta quando l'hai fatto</span></div>
     <div id="sospRows" class="stack">${L.map(rigaSospeso).join('')}</div>
     <button type="button" class="btn sm" data-act="sospAdd">${svg('plus', 'i')} Aggiungi cosa da completare</button>
@@ -4084,7 +4085,7 @@ function sheetLav(l, prefill) {
     if (kmG > 0) righe = [...righe, { ...rigaKm(kmG * gg, n2(fd.get('euroKm'))), descr: gg > 1 ? `Trasferta (${gg} giorni × ${num(kmG, 1)} km)` : 'Trasferta', kmGiorno: kmG, giorni: gg }];
     if (gg > 1) installato = [installato, `${gg} giorni`].filter(Boolean).join(', ');
     if (kmG > 0) installato = [installato, `trasferta ${num(kmG * gg, 1)} km`].filter(Boolean).join(', ');
-    const d = { riferimento: String(fd.get('riferimento') || '').trim(), data: fd.get('data'), dataFine, soloFeriali, urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, cliente: fd.get('cliente').trim(), indirizzo: fd.get('indirizzo').trim(), ...leggiTel(fd), calcolo: modo, installato, pezzi, ore, importo: n2(fd.get('importo')), righe, materiali: mats, amm: fd.get('amm'), note: String(fd.get('note') || '').trim(), sospesi: leggiSospesi(), cartellaId: fd.get('cartellaId') || '', cartellaUrl: fd.get('cartellaUrl').trim(), allegati: sheetFiles };
+    const d = { riferimento: String(fd.get('riferimento') || '').trim(), data: fd.get('data'), dataFine, soloFeriali, urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, cliente: fd.get('cliente').trim(), indirizzo: fd.get('indirizzo').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), calcolo: modo, installato, pezzi, ore, importo: n2(fd.get('importo')), righe, materiali: mats, amm: fd.get('amm'), note: String(fd.get('note') || '').trim(), sospesi: leggiSospesi(), cartellaId: fd.get('cartellaId') || '', cartellaUrl: fd.get('cartellaUrl').trim(), allegati: sheetFiles };
     { const cur = !isNew && S.lavori.find(x => x.id === l.id); const pv = cur ? cur.preventivoId : l.preventivoId; if (pv) d.preventivoId = pv; }
     if (l.esempio) d.esempio = true;
     d.clienteId = assicuraCliente(d.cliente);
@@ -4164,7 +4165,7 @@ function sheetInt(i, day, prefill) {
     ${filesBox()}
   `, async fd => {
     const mats = readMats(fd);
-    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles };
+    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles };
     if (d.dataProg && d.stato === 'aperto') d.stato = 'programmato';
     if (!d.dataProg && d.stato === 'programmato') d.stato = 'aperto';
     d.note = String(fd.get('note') || '').trim(); d.sospesi = leggiSospesi();
@@ -4570,6 +4571,7 @@ function sheetPrev(p) {
     ${kmBox(separaKm(p.righe).km, separaKm(p.righe).euro)}
     ${righeBox(separaKm(p.righe).altre, 'prev', { urgenza: !!p.urgenza, iva: p.iva })}
     ${F('Note per il cliente', `<textarea id="f_note" name="note" placeholder="Es. Materiale di consumo compreso">${esc(p.note || '')}</textarea>`)}
+    ${F('Note a piè di pagina', `<textarea id="f_notaPiede" name="notaPiede" rows="2" placeholder="Escono in fondo al PDF, sopra i dati dell'azienda">${esc(p.notaPiede ?? (p.id ? '' : (AZ().notaPiedePrev || '')))}</textarea>`)}
     ${F('Termini e condizioni nel PDF', sel('condTipo', [['', 'In automatico dal tipo di cliente'], ['riv', 'Per rivenditori e imprese'], ['priv', 'Per clienti privati'], ['no', 'Nessuno']], p.condizioni === false ? 'no' : (p.condTipo || '')))}
     ${String(AZ().condizioniPrivati || '').trim() ? '' : '<div class="small muted">I termini per i privati non sono ancora caricati: finché non li carichi (pagina Listino) i privati hanno quelli dei rivenditori.</div>'}
     <div class="fieldset firmatobox" id="firmatoBox">${firmatoHtml()}</div>
@@ -4666,7 +4668,7 @@ function salvaPrev(fd) {
     numero: fd.get('numero').trim(), data: fd.get('data'), validita: n2(fd.get('validita')), stato: fd.get('stato'),
     cliente: { nome: fd.get('cnome').trim(), tipo: fd.get('ctipo'), indirizzo: fd.get('cindirizzo').trim(), piva: fd.get('cpiva').trim(), telefono: fd.get('ctel').trim(), email: fd.get('cemail').trim() },
     riferimento: String(fd.get('riferimento') || '').trim(), cantiere: fd.get('cantiere').trim(), oggetto: fd.get('oggetto').trim(), righe: conKm(leggiRighe(), fd), firmato: prevFirmato || null,
-    urgenza: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, iva: fd.get('iva'), note: fd.get('note').trim(), condizioni: fd.get('condTipo') !== 'no', condTipo: ['riv', 'priv'].includes(fd.get('condTipo')) ? fd.get('condTipo') : '',
+    urgenza: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, iva: fd.get('iva'), note: fd.get('note').trim(), notaPiede: String(fd.get('notaPiede') || '').trim(), condizioni: fd.get('condTipo') !== 'no', condTipo: ['riv', 'priv'].includes(fd.get('condTipo')) ? fd.get('condTipo') : '',
     perLavoro: fd.get('perLavoro') === 'intervento' ? 'intervento' : 'posa' };
   if (d.stato !== 'bozza' && !d.dataInvio) d.dataInvio = TODAY;
   { const ora = !isNew && S.preventivi.find(q => q.id === p.id);
@@ -5088,7 +5090,8 @@ function docMulti(sc, iva) {
   });
   const indirizzi = [...new Set(sc.map(j => j.x.indirizzo).filter(Boolean))];
   const rifs = [...new Set(sc.map(j => rifDi(j.x)).filter(Boolean))];
-  return { riferimento: rifs.join(', '), data: sc[0].d, dataFine: sc[sc.length - 1].d, cliente: { nome: sc[0].x.cliente || '', telefono: sc[0].x.telefono || '' }, cantiere: indirizzi.length === 1 ? indirizzi[0] : '', oggetto: '', righe: gruppi.flatMap(g => g.righe), gruppi, iva, note: '' };
+  const piedi = [...new Set(sc.map(j => String(j.x.notaPiede || '').trim()).filter(Boolean))];
+  return { notaPiede: piedi.join('\n'), riferimento: rifs.join(', '), data: sc[0].d, dataFine: sc[sc.length - 1].d, cliente: { nome: sc[0].x.cliente || '', telefono: sc[0].x.telefono || '' }, cantiere: indirizzi.length === 1 ? indirizzi[0] : '', oggetto: '', righe: gruppi.flatMap(g => g.righe), gruppi, iva, note: '' };
 }
 function aggiornaCM() {
   const pre = $('#consTxt'); if (!pre) return;
@@ -5155,7 +5158,7 @@ async function creaRapportoPdf(kind, id, { prezzi = false, cons = false, foto = 
     cliente: { nome: x.cliente || '', telefono: x.telefono || '' }, riferimento: rifDi(x), cantiere: x.indirizzo || '', iva: x.iva ?? AZ().ivaPredefinita,
     posaDel: posa ? `Cantiere della posa del ${fmtD(posa.data, { day: 'numeric', month: 'long', year: 'numeric' })}${posa.installato ? ': ' + posa.installato : ''}` : '',
     richiesta: L ? (x.installato || '') : (x.descrizione || ''), dataRichiesta: L ? '' : x.data, urgenza: urg,
-    righe: x.righe || [], materiali: (x.materiali || []).map(m => ({ ...m, unita: unitaMat(m.nome) })), note: x.note || '', sospesi: x.sospesi || [],
+    righe: x.righe || [], materiali: (x.materiali || []).map(m => ({ ...m, unita: unitaMat(m.nome) })), note: x.note || '', notaPiede: x.notaPiede || '', sospesi: x.sospesi || [],
     moduli: S.moduli.filter(m => m.ref?.id === x.id).map(m => ({ titolo: m.titolo, data: m.data, stato: m.stato === 'firmato' ? 'firmato' : 'da firmare' })),
     allegati: (x.allegati || []).filter(f => !(foto && eImmagine(f))).map(f => f.nome),
   };
@@ -5292,12 +5295,15 @@ function sheetAzienda() {
     <div class="g2">${F('Email', inp('email', a.email, 'email'))}${F('Indirizzo (facoltativo)', inp('indirizzo', a.indirizzo))}</div>
     <div class="g2">${F('IVA predefinita', sel('ivaPredefinita', IVA.map(i => [i[0], i[1]]), String(a.ivaPredefinita)))}${F('Validità preventivi (giorni)', inp('validitaGiorni', a.validitaGiorni, 'number'))}</div>
     ${F('Nome dei PDF', sel('nomePdf', [['tipo', 'Documento - Riferimento (es. Consuntivo - Fam. Rossi)'], ['rif', 'Riferimento - Documento (es. Fam. Rossi - Consuntivo)']], a.nomePdf === 'rif' ? 'rif' : 'tipo'))}
+    ${F('Nota a piè di pagina per i preventivi nuovi (facoltativa)', `<textarea id="f_notaPiedePrev" name="notaPiedePrev" rows="2" placeholder="Si mette da sola in ogni preventivo nuovo; nel preventivo la puoi cambiare">${esc(a.notaPiedePrev || '')}</textarea>`)}
     <div class="small muted">Termini e condizioni e avviso imprevisti si prendono dal listino che carichi nella pagina Listino.</div>`,
   async fd => {
     const d = {}; ['ragioneSociale', 'piva', 'telefono', 'email', 'indirizzo', 'ivaPredefinita', 'nomePdf'].forEach(k => d[k] = String(fd.get(k) || '').trim());
     d.notaImprevisti = a.notaImprevisti; d.condizioni = a.condizioni;   // vengono dal listino caricato
     d.validitaGiorni = n2(fd.get('validitaGiorni')) || 30;
-    store.put('cfg', 'azienda', d); toast('Dati salvati');
+    d.notaPiedePrev = String(fd.get('notaPiedePrev') || '').trim();
+    // tengo tutto il resto (termini per i privati, ecc.): cambio solo i campi di questa scheda
+    store.put('cfg', 'azienda', { ...(S.azienda || {}), ...d }); toast('Dati salvati');
   });
 }
 
