@@ -1661,17 +1661,41 @@ function rListino() {
     <div>• <b>Preventivi, pose e interventi</b>: prezzi delle voci e maggiorazioni (blindati +${eur(L.maggBlindato)}/pz, posa in luce +${eur(L.maggLuce)}/pz, urgenza +${num(L.urgenzaPct)}%).</div>
     ${(L.minimi || []).length ? `<div>• <b>Quantitativi minimi</b>: ${L.minimi.map(c => `${esc(c.categoria)} ${c.min} pz`).join(', ')}. Sotto il minimo, nella voce spunti «Maggiorazione quantitativi minimi» (+${eur(L.minimi[0].magg)}/pz) e il diritto di chiamata si aggiunge una volta sola.</div>` : ''}
     <div>• <b>Rivenditori</b>: vedono questi prezzi, li usano per chiederti i preventivi e scaricano il tuo PDF.</div>
-    <div>• <b>Preventivi in PDF</b>: termini e condizioni e l'avviso sugli imprevisti.</div>
+    <div>• <b>Preventivi in PDF</b>: termini e condizioni (quelli per i rivenditori e le imprese, o quelli per i privati se il cliente è un cliente finale) e l'avviso sugli imprevisti.</div>
     ${tog('accListino', 'I rivenditori vedono il listino', a.listino !== false, 'se lo spegni non lo vedono e non lo scaricano')}
     ${F('Trasferta € al km (non è nel PDF: la scrivi qui)', inp('euroKmPag', euroKm(), 'number'))}
   </section>
   <details class="panel"><summary><b>Prezzi che usa l'app</b> · ${L.voci.length} voci</summary>
     ${gruppi.map(g => `<div class="small" style="margin-top:10px"><b>${esc(g)}</b>${L.voci.filter(v => (v.gruppo || 'Altre voci') === g).map(v => `<div class="row between" style="border-bottom:1px solid var(--line);padding:4px 0"><span>${esc(v.nome)}${v.variante ? ` <span class="muted">· ${esc(v.variante)}</span>` : ''}${v.magg ? ` <span class="muted">(${v.magg === 'blindato' ? 'blindati' : 'in luce'} +${eur(v.magg === 'blindato' ? L.maggBlindato : L.maggLuce)})</span>` : ''}</span><span class="num">${prezzo(v)}</span></div>`).join('')}</div>`).join('')}
   </details>
-  <details class="panel"><summary><b>Termini e condizioni nei documenti</b></summary>
+  <details class="panel"><summary><b>Termini per rivenditori e imprese</b> · dal listino PDF</summary>
     <div class="small" style="white-space:pre-wrap;margin-top:8px">${esc(az.condizioni || '')}</div>
-    ${az.notaImprevisti ? `<div class="small" style="margin-top:8px"><b>Avviso imprevisti:</b> ${esc(az.notaImprevisti)}</div>` : ''}
-  </details>`;
+    ${az.notaImprevisti ? `<div class="small" style="margin-top:8px"><b>Avviso imprevisti (per tutti):</b> ${esc(az.notaImprevisti)}</div>` : ''}
+  </details>
+  <section class="panel stack"><b>Termini per i clienti privati</b>
+    <div class="small muted">${String(az.condizioniPrivati || '').trim() ? `Li uso nei preventivi dei clienti finali${az.condPrivData ? ` · aggiornati il ${fmtD(az.condPrivData)}` : ''}.` : 'Non ancora caricati: per ora i privati hanno i termini dei rivenditori.'} Nel preventivo puoi sempre sceglierli a mano.</div>
+    <div class="row"><button class="btn" data-act="condPrivScrivi" type="button">${String(az.condizioniPrivati || '').trim() ? 'Vedi e modifica' : 'Scrivili o incollali'}</button><label class="btn">Carica da PDF<input type="file" id="condPrivIn" accept="application/pdf,.pdf" hidden></label></div>
+  </section>`;
+}
+function sheetCondPriv(testo) {
+  const az = AZ();
+  openSheet('Termini per i clienti privati', `
+    <div class="small muted">Un punto per blocco: la prima riga è il titolo (es. «1. Modalità di pagamento»), sotto il testo. Lascia una riga vuota tra un punto e l'altro.</div>
+    <textarea id="f_condPriv" name="condPriv" style="min-height:360px">${esc(testo ?? az.condizioniPrivati ?? '')}</textarea>
+    <div class="small muted">Vanno nei preventivi dei clienti finali. Falli controllare da chi ti segue: con i privati valgono regole in più (per esempio il diritto di recesso).</div>`,
+  async fd => {
+    const t = String(fd.get('condPriv') || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    store.put('cfg', 'azienda', { ...AZ(), condizioniPrivati: t, condPrivData: TODAY });
+    toast(t ? 'Termini per i privati salvati' : 'Termini per i privati tolti: i privati avranno quelli dei rivenditori'); render();
+  }, { saveLabel: 'Salva' });
+}
+async function importaCondPriv(f) {
+  if (!/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) { toast('Scegli un PDF'); return; }
+  toast('Leggo i termini…');
+  let t = '';
+  try { t = leggiListino(await testoPdf(await pdfjs(), new Uint8Array(await f.arrayBuffer()))).condizioni || ''; } catch (e) { console.warn(e); }
+  if (!t) { toast('Nel PDF non trovo la parte «Termini e condizioni»: scrivili o incollali'); sheetCondPriv(); return; }
+  sheetCondPriv(t); toast('Ecco cosa ho letto: controlla e salva');
 }
 async function importaListino(f) {
   if (!/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) { toast('Scegli il PDF del listino'); return; }
@@ -1843,6 +1867,7 @@ document.addEventListener('change', e => {
   if (t.name === 'rv_piano' || t.name === 'rv_asc') { const tiro = $('#f_rv_tiro'); if (tiro && !tiro.dataset.toccato) { const p = $('#f_rv_piano').value, a = $('#f_rv_asc').value; tiro.checked = p !== 'Piano terra' && a !== 'Sì'; } aggiornaStimaRiv(); }
   if (t.name === 'rv_tiro') { t.dataset.toccato = '1'; aggiornaStimaRiv(); }
   if (t.closest && t.closest('#rvRighe')) aggiornaStimaRiv();
+  if (t.id === 'condPrivIn') { const f = t.files && t.files[0]; t.value = ''; if (f) importaCondPriv(f); }
   if (t.id === 'listinoIn') { const f = t.files && t.files[0]; t.value = ''; if (f) importaListino(f); }
   if (t.id === 'f_euroKmPag') { const v = n2(t.value); store.put('cfg', 'listino', { ...LIST(), euroKm: v }); toast('Trasferta salvata'); }
   if (t.id === 'listinoPdfIn') { const f = t.files && t.files[0]; t.value = ''; if (f) caricaListinoPdf(f); }
@@ -4545,7 +4570,8 @@ function sheetPrev(p) {
     ${kmBox(separaKm(p.righe).km, separaKm(p.righe).euro)}
     ${righeBox(separaKm(p.righe).altre, 'prev', { urgenza: !!p.urgenza, iva: p.iva })}
     ${F('Note per il cliente', `<textarea id="f_note" name="note" placeholder="Es. Materiale di consumo compreso">${esc(p.note || '')}</textarea>`)}
-    <label class="check"><input type="checkbox" id="f_condizioni" name="condizioni" ${p.condizioni !== false ? 'checked' : ''}> Allega termini e condizioni con firma per accettazione</label>
+    ${F('Termini e condizioni nel PDF', sel('condTipo', [['', 'In automatico dal tipo di cliente'], ['riv', 'Per rivenditori e imprese'], ['priv', 'Per clienti privati'], ['no', 'Nessuno']], p.condizioni === false ? 'no' : (p.condTipo || '')))}
+    ${String(AZ().condizioniPrivati || '').trim() ? '' : '<div class="small muted">I termini per i privati non sono ancora caricati: finché non li carichi (pagina Listino) i privati hanno quelli dei rivenditori.</div>'}
     <div class="fieldset firmatobox" id="firmatoBox">${firmatoHtml()}</div>
     ${p.richiestaRiv ? fotoRichHtml(p.richiestaDi || ACC_PREV.L.find(r => r.id === p.richiestaRiv)?.rivenditore, p.richiestaRiv) : ''}
     ${p.richiestaRiv && (p.richiestaDi || ACC_PREV.L.find(r => r.id === p.richiestaRiv)?.rivenditore) ? fileCantHtml([[p.richiestaDi || ACC_PREV.L.find(r => r.id === p.richiestaRiv)?.rivenditore, 'richieste/' + p.richiestaRiv]], { soloDoc: true, titolo: 'Video, PDF e altri file del rivenditore' }) : ''}
@@ -4640,7 +4666,7 @@ function salvaPrev(fd) {
     numero: fd.get('numero').trim(), data: fd.get('data'), validita: n2(fd.get('validita')), stato: fd.get('stato'),
     cliente: { nome: fd.get('cnome').trim(), tipo: fd.get('ctipo'), indirizzo: fd.get('cindirizzo').trim(), piva: fd.get('cpiva').trim(), telefono: fd.get('ctel').trim(), email: fd.get('cemail').trim() },
     riferimento: String(fd.get('riferimento') || '').trim(), cantiere: fd.get('cantiere').trim(), oggetto: fd.get('oggetto').trim(), righe: conKm(leggiRighe(), fd), firmato: prevFirmato || null,
-    urgenza: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, iva: fd.get('iva'), note: fd.get('note').trim(), condizioni: !!fd.get('condizioni'),
+    urgenza: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, iva: fd.get('iva'), note: fd.get('note').trim(), condizioni: fd.get('condTipo') !== 'no', condTipo: ['riv', 'priv'].includes(fd.get('condTipo')) ? fd.get('condTipo') : '',
     perLavoro: fd.get('perLavoro') === 'intervento' ? 'intervento' : 'posa' };
   if (d.stato !== 'bozza' && !d.dataInvio) d.dataInvio = TODAY;
   { const ora = !isNew && S.preventivi.find(q => q.id === p.id);
@@ -5194,10 +5220,17 @@ async function pubblicaRapporto(kind, x, bytes, rivIds, r, comeCons = false) {
 /* ---------- PDF ---------- */
 let pdfCorrente = null;
 /** Crea il PDF di un preventivo o di un consuntivo: i byte, il nome del file e il documento completato con i dati del cliente. */
+/** Termini e condizioni per un preventivo: privati (cliente finale) o rivenditori e imprese. Scelta a mano o in automatico dalla rubrica. */
+function tipoCondizioni(doc) {
+  if (['riv', 'priv'].includes(doc.condTipo)) return doc.condTipo;
+  const t = trovaCliente(doc.cliente?.nome)?.tipo || doc.cliente?.tipo || '';
+  return t === 'finale' ? 'priv' : 'riv';
+}
+const condizioniPer = doc => { const az = AZ(); return tipoCondizioni(doc) === 'priv' && String(az.condizioniPrivati || '').trim() ? az.condizioniPrivati : az.condizioni; };
 function creaPdfDoc(tipo, doc) {
   const cr = trovaCliente(doc.cliente?.nome);
   if (cr) doc = { ...doc, cliente: { indirizzo: cr.indirizzo, piva: cr.piva, email: cr.email, telefono: cr.telefono, ...Object.fromEntries(Object.entries(doc.cliente || {}).filter(([, v]) => v)) } };
-  const bytes = creaDocumento({ tipo, doc, azienda: AZ(), listino: LIST(), immagini: IMG });
+  const bytes = creaDocumento({ tipo, doc, azienda: { ...AZ(), condizioni: condizioniPer(doc) }, listino: LIST(), immagini: IMG });
   const dIt = s => String(s || '').split('-').reverse().join('-');
   const base = tipo === 'preventivo' ? `Preventivo ${String(doc.numero || '').replace('/', '-')}`.trim() : 'Consuntivo';
   const nome = nomeDoc(base, doc.riferimento, doc.cliente?.nome) + '.pdf';
@@ -5826,6 +5859,7 @@ document.addEventListener('click', async e => {
     case 'pianifica': { const p = prevCtx?.p; if (!p) break; sheetLav(null, { riferimento: p.riferimento || '', allegati: p.firmato ? [p.firmato] : [], cliente: p.cliente?.nome || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', calcolo: 'pezzo', righe: p.righe || [], importo: totPrev(p).imponibile, note: [p.oggetto, p.note].filter(Boolean).join(' – '), preventivoId: p.id }); break; }
     case 'editListino': sheetListino(); break;
     case 'listinoIndietro': listinoIndietro(b); break;
+    case 'condPrivScrivi': sheetCondPriv(); break;
     case 'listinoVedi': {
       // il tuo PDF caricato, se c'è; se no quello che crea l'app dal listino
       document.getElementById('drawer') && chiudiMenu?.();
