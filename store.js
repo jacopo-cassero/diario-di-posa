@@ -281,6 +281,13 @@ export function createStore(cfg, onChange) {
       urlCache.set(path, { url: data.signedUrl, exp: Date.now() + 50 * 60e3 });
       return data.signedUrl;
     },
+    /** Link firmato che dura più a lungo (es. 15 giorni per il link di firma del cliente). */
+    async urlLungo(path, secondi) {
+      if (!sb || !path) return '';
+      const { data, error } = await sb.storage.from('file').createSignedUrl(path, secondi);
+      if (error) throw error;
+      return data.signedUrl;
+    },
     /** Sposta un file nella cartella privata; false se non riesce. */
     async moveFile(da, a) {
       if (!sb || !da || !a) return false;

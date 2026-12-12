@@ -6,6 +6,7 @@ import { POSIZIONI } from './moduli-posizioni.js';
 import { creaCalendario } from './calendario-ics.js';
 import { testoPdf, leggiListino, confronta } from './listino-import.js';
 import { createStore } from './store.js';
+import { pdfFirmatoLink, jpegDaDataUrl, quandoIt } from './firma-pdf.js';
 
 /* ---------- utilità ---------- */
 const $ = s => document.querySelector(s);
@@ -2265,6 +2266,7 @@ function render() {
   if (st.ruolo === 'dipendente') { $('#main').innerHTML = rDipendente(); hydrateFiles($('#main')); return; }
   if (st.ruolo === 'nessuno' || st.ruolo === 'sospeso') { $('#main').innerHTML = rSenzaAccesso(); return; }
   if (!GESTORE()) { $('#main').innerHTML = '<div class="empty" style="margin-top:20px">Caricamento…</div>'; return; }
+  setTimeout(() => ritiraFirmeLink(), 1500);
   let h = '';
   if (st.mode === 'demo') h += `<div class="notice">Modalità prova: i dati restano solo su questo dispositivo. Dopo il collegamento al database si sincronizzano su tutti i tuoi dispositivi.</div>`;
   if (st.error) h += `<div class="notice">${esc(st.error)}</div>`;
@@ -3130,12 +3132,99 @@ function apriFirmaGrande(piccolo, hidden, R) {
 
 const hashTesto = t => { let h = 5381; for (const c of String(t)) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(36); };
 const pubGenerico = (nome, x = {}, cartella = 'documenti') => ({ x, chiave: `pdf-${hashTesto(nome)}`, cartella, titolo: String(nome).replace(/\.pdf$/i, ''), data: TODAY });
-function mostraPdf(bytes, nome, titolo, indietro, pub) {
-  if (!pub && GESTORE() && !['Listino', 'Documento'].includes(titolo)) pub = pubGenerico(nome);
+/* ---------- Link di firma per il cliente finale: lo apre senza accesso, firma, il PDF firmato torna qui ---------- */
+let FIRMA_CTX = null;
+const NOME_TIPO_FIRMA = { preventivo: 'il preventivo', rapporto: 'il rapporto', consuntivo: 'il consuntivo', modulo: 'il modulo' };
+const recordFirma = (kind, id) => (S[kind] || []).find(x => x.id === id);
+const urlLinkFirma = t => new URL('firma.html#' + t, location.href.split('#')[0]).href;
+async function ultimoLinkFirma(f) {
+  const { data, error } = await store.tabella('link_firma').select('id,creato,scade,annullato,firmato,firma_nome,ritirato,firmato_path,titolo')
+    .eq('rif_kind', f.kind).eq('rif_id', f.id).eq('tipo', f.tipo).order('creato', { ascending: false }).limit(1);
+  if (error) throw error;
+  return data?.[0] || null;
+}
+async function boxLinkFirma(nuovo = '') {
+  const box = $('#linkBox'), f = pdfCorrente?.firma; if (!box || !f) return;
+  if (!GESTORE() || store.st.mode === 'demo') { box.innerHTML = ''; return; }
+  let l = null;
+  try { l = await ultimoLinkFirma(f); }
+  catch (e) { box.innerHTML = /relation|does not exist|schema cache/i.test(e.message || '') ? '<div class="small muted">Il link di firma per il cliente non è ancora attivo: serve lo script link_firma.sql.</div>' : ''; return; }
+  const scaduto = l && !l.firmato && new Date(l.scade) < new Date(), attivo = l && !l.firmato && !l.annullato && !scaduto;
+  const x = recordFirma(f.kind, f.id), tel = x ? telefoni(x) : [];
+  const msg = u => `Buongiorno, le invio ${NOME_TIPO_FIRMA[f.tipo]} da firmare: ${f.titolo}. Lo può leggere e firmare da qui (vale 15 giorni): ${u}`;
+  let h = `<div class="fieldset"><span class="fs-t">Firma del cliente a distanza</span>`;
+  if (l?.firmato) {
+    h += `<div class="small"><span class="chip ok">Firmato</span> da <b>${esc(l.firma_nome)}</b> il ${esc(quandoIt(l.firmato))}.</div>
+      ${l.ritirato && l.firmato_path ? `<button type="button" class="btn primary" data-act="linkFirmaCopia" data-arg="${esc(l.firmato_path)}">Invia la copia firmata (Mail, WhatsApp…)</button>` : '<div class="small muted">Sto salvando il PDF firmato…</div>'}
+      <button type="button" class="linkbtn small" data-act="linkFirmaCrea">Fai firmare di nuovo (crea un link nuovo)</button>`;
+    if (!l.ritirato) setTimeout(() => ritiraFirmeLink(true).then(() => boxLinkFirma()), 0);
+  } else if (attivo) {
+    h += `<div class="small"><span class="chip warn">In attesa della firma</span> Link creato il ${esc(fmtD(l.creato.slice(0, 10)))}, vale fino al ${esc(fmtD(new Date(l.scade).toISOString().slice(0, 10)))}.</div>`;
+    if (nuovo) {
+      const u = urlLinkFirma(nuovo);
+      h += `<div class="small" style="word-break:break-all"><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></div>
+        <div class="row">${tel.map(t => `<a class="btn sm" href="https://wa.me/${telWa(t.n)}?text=${encodeURIComponent(msg(u))}" target="_blank" rel="noopener">${svg('chat', 'i')} WhatsApp${t.chi ? ' ' + esc(t.chi.toLowerCase()) : ' ' + esc(t.n)}</a>`).join('')}
+        <button type="button" class="btn sm" data-act="linkFirmaManda" data-arg="${esc(u)}">Invia in altro modo</button><button type="button" class="btn sm" data-act="linkFirmaCopiaLink" data-arg="${esc(u)}">Copia il link</button></div>`;
+    } else h += '<div class="small muted">Il link si può vedere solo quando lo crei: se il cliente non lo trova più, crea un link nuovo (quello vecchio smette di funzionare).</div>';
+    h += `<div class="row"><button type="button" class="btn sm" data-act="linkFirmaCrea">Crea un link nuovo</button><button type="button" class="btn sm" data-act="linkFirmaAnnulla" data-id="${esc(l.id)}">Annulla il link</button></div>`;
+  } else {
+    h += `<div class="small muted">${l?.annullato ? 'Il link di prima è annullato. ' : scaduto ? 'Il link di prima è scaduto. ' : ''}Mandi al cliente un link: lo apre dal telefono o dal computer, senza app e senza password, legge e firma. Il PDF firmato arriva qui da solo. Il link vale 15 giorni.</div>
+      <button type="button" class="btn primary" data-act="linkFirmaCrea">Link per la firma del cliente</button>`;
+  }
+  box.innerHTML = h + '</div>';
+}
+async function creaLinkFirma(b) {
+  const f = pdfCorrente?.firma; if (!f || !pdfCorrente.bytes) return;
+  if (b) { b.disabled = true; b.textContent = 'Preparo il link…'; }
+  try {
+    const bytes = pdfCorrente.bytes, hash = await sha256(bytes);
+    const path = await store.caricaFisso(`link-firma/${f.kind}-${f.id}-${Date.now().toString(36)}.pdf`, new Blob([bytes], { type: 'application/pdf' }));
+    const url = await store.urlLungo(path, 15 * 86400 + 3600);
+    const t = await store.rpc('crea_link_firma', { tipo: f.tipo, rif_kind: f.kind, rif_id: f.id, titolo: f.titolo, cliente: f.cliente || '', pdf_path: path, pdf_url: url, pdf_hash: hash });
+    await boxLinkFirma(t);
+    toast('Link pronto: mandalo al cliente');
+  } catch (e) {
+    console.warn(e);
+    toast(/find the function|schema cache|does not exist/i.test(e.message || '') ? 'Il link di firma non è ancora attivo: serve lo script link_firma.sql' : e.userMsg || 'Non sono riuscito a creare il link: controlla la rete e riprova');
+    if (b) { b.disabled = false; b.textContent = 'Link per la firma del cliente'; }
+  }
+}
+/* Ritiro delle firme: per ogni documento firmato dal cliente creo il PDF firmato, lo salvo e lo attacco al suo documento. */
+let ritiroInCorso = false, ultimoRitiro = 0;
+async function ritiraFirmeLink(forza = false) {
+  if (!GESTORE() || store.st.mode === 'demo' || !navigator.onLine || ritiroInCorso) return;
+  if (!forza && Date.now() - ultimoRitiro < 120000) return;
+  ritiroInCorso = true; ultimoRitiro = Date.now();
+  try {
+    const { data, error } = await store.tabella('link_firma').select('*').not('firmato', 'is', null).eq('ritirato', false).limit(10);
+    if (error) return;
+    for (const l of data || []) {
+      try {
+        const orig = await bytesDi(l.pdf_path);
+        const out = await pdfFirmatoLink(orig, { titolo: l.titolo, firmatario: l.firma_nome, firmato: l.firmato, hash: l.pdf_hash, firmaJpeg: jpegDaDataUrl(l.firma_jpeg), azienda: AZ().ragioneSociale });
+        const nome = `${String(l.titolo || 'Documento').replace(/[\\/:*?"<>|]+/g, '-')} - firmato.pdf`;
+        const path = await store.caricaFisso(`firmati/${l.id}.pdf`, new Blob([out], { type: 'application/pdf' }));
+        const giorno = new Date(l.firmato).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
+        const file = { nome, path, tipo: 'application/pdf', data: giorno, firmatario: l.firma_nome, via: 'link' };
+        const x = recordFirma(l.rif_kind, l.rif_id);
+        if (x && l.rif_kind === 'preventivi') store.put('preventivi', x.id, { ...stripId(x), stato: 'accettato', firmato: file });
+        else if (x && l.rif_kind === 'moduli') store.put('moduli', x.id, { ...stripId(x), stato: 'firmato', firmatoLink: file });
+        else if (x) store.put(l.rif_kind, x.id, { ...stripId(x), allegati: [...(x.allegati || []).filter(a => a.path !== path), file] });
+        const { error: e2 } = await store.tabella('link_firma').update({ ritirato: true, firmato_path: path }).eq('id', l.id);
+        if (e2) throw e2;
+        toast(`${l.firma_nome} ha firmato ${NOME_TIPO_FIRMA[l.tipo] || 'il documento'}: il PDF firmato è salvato`);
+      } catch (e) { console.warn('ritiro firma', e); }
+    }
+  } finally { ritiroInCorso = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ritiraFirmeLink(); });
+function mostraPdf(bytes, nome, titolo, indietro, pub, firma = null) {
+  if (!pub && GESTORE() && !['Listino', 'Documento', 'Copia firmata'].includes(titolo)) pub = pubGenerico(nome);
   const file = new File([bytes], nome, { type: 'application/pdf' });
   if (pdfCorrente?.url) URL.revokeObjectURL(pdfCorrente.url);
-  pdfCorrente = { file, url: URL.createObjectURL(file), indietro, bytes, pub };
+  pdfCorrente = { file, url: URL.createObjectURL(file), indietro, bytes, pub, firma: firma && { ...firma, titolo: firma.titolo || nome.replace(/\.pdf$/i, '') } };
   if (pub && GESTORE() && store.st.mode !== 'demo') setTimeout(() => boxPubblica(), 0);
+  if (pdfCorrente.firma) setTimeout(() => boxLinkFirma(), 0);
   let share = false; try { share = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch {}
   openSheet(titolo, `
     <div class="pdfready">${svg('doc')}<div><b>${esc(nome)}</b><div class="small muted">${num(bytes.length / 1024, 0)} KB</div></div></div>
@@ -3144,6 +3233,7 @@ function mostraPdf(bytes, nome, titolo, indietro, pub) {
       <a class="btn ${share ? '' : 'primary'}" href="${pdfCorrente.url}" target="_blank" rel="noopener">Apri il PDF</a>
       <button type="button" class="btn" data-act="pdfDown">Scarica sul dispositivo</button>
     </div>
+    <div id="linkBox" class="stack"></div>
     <div id="pubBox" class="stack"></div>`, null, { extra: indietro ? '<button type="button" class="btn" data-act="pdfBack">‹ Torna indietro</button>' : '' });
 }
 /** Nel foglio del PDF: «Metti nell'area di …» per i rivenditori a cui appartiene il documento. */
@@ -5167,7 +5257,7 @@ async function creaRapportoPdf(kind, id, { prezzi = false, cons = false, foto = 
   catch (e) { console.warn(e); toast('Non sono riuscito a creare il rapporto'); return; }
   const dIt = s => String(s || '').split('-').reverse().join('-');
   const nome = nomeDoc('Rapporto', r.riferimento, x.cliente) + '.pdf';
-  mostraPdf(bytes, nome, 'Rapporto di cantiere', null, { x, chiave: `rap-${x.id}`, cartella: 'rapporti', titolo: nomeDoc('Rapporto', r.riferimento, x.cliente), data: r.data, lavoro_id: x.id, kind, ...(cons || x.consRap ? { consuntivo: refCons([[kind, x]]) } : {}) });
+  mostraPdf(bytes, nome, 'Rapporto di cantiere', null, { x, chiave: `rap-${x.id}`, cartella: 'rapporti', titolo: nomeDoc('Rapporto', r.riferimento, x.cliente), data: r.data, lavoro_id: x.id, kind, ...(cons || x.consRap ? { consuntivo: refCons([[kind, x]]) } : {}) }, { tipo: 'rapporto', kind, id: x.id, cliente: r.riferimento || x.cliente || '' });
   if (pubblica.length) pubblicaRapporto(kind, x, bytes, pubblica, r, cons || !!x.consRap);
   if (cons) rapportoComeCons(kind, x, r, pubblica.length > 0);
 }
@@ -5245,9 +5335,11 @@ function apriPdf(tipo, doc, indietro) {
   catch (e) { console.warn(e); toast('Non sono riuscito a creare il PDF'); return; }
   const file = new File([bytes], nome, { type: 'application/pdf' });
   if (pdfCorrente?.url) URL.revokeObjectURL(pdfCorrente.url);
-  pdfCorrente = { file, url: URL.createObjectURL(file), indietro, doc, tipo, bytes,
+  const fctx = tipo === 'preventivo' && doc.id ? { tipo: 'preventivo', kind: 'preventivi', id: doc.id } : tipo === 'consuntivo' ? FIRMA_CTX : null; FIRMA_CTX = null;
+  pdfCorrente = { file, url: URL.createObjectURL(file), indietro, doc, tipo, bytes, firma: fctx && { ...fctx, titolo: nome.replace(/\.pdf$/i, ''), cliente: doc.riferimento || doc.cliente?.nome || '' },
     pub: tipo === 'preventivo' && doc.id ? pubPrev(doc) : tipo === 'consuntivo' ? { ...pubGenerico(nome, { cliente: doc.cliente?.nome, clienteId: doc.clienteId || trovaCliente(doc.cliente?.nome)?.id }, 'consuntivi'), chiave: doc.consRef ? `cons-${hashTesto(doc.consRef)}` : `cons-${hashTesto([doc.cliente?.nome, doc.data, doc.dataFine].join('|'))}`, data: doc.dataFine || doc.data || TODAY, consuntivo: doc.consRef || null } : null };
   if (pdfCorrente.pub && GESTORE() && store.st.mode !== 'demo') setTimeout(() => boxPubblica(), 0);
+  if (pdfCorrente.firma) setTimeout(() => boxLinkFirma(), 0);
   let share = false; try { share = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch {}
   openSheet(tipo === 'preventivo' ? 'Preventivo pronto' : 'Consuntivo pronto', `
     <div class="pdfready">${svg('doc')}<div><b>${esc(nome)}</b><div class="small muted">${num(bytes.length / 1024, 0)} KB${tipo === 'preventivo' && doc.condizioni ? ' · con termini, condizioni e firma' : ''}</div></div></div>
@@ -5258,6 +5350,7 @@ function apriPdf(tipo, doc, indietro) {
       ${tipo === 'preventivo' && (doc.stato || 'bozza') === 'bozza' ? `<button type="button" class="btn" data-act="prevInviato">Segna come inviato al cliente</button>` : ''}
     </div>
     ${tipo === 'preventivo' && (doc.stato || 'bozza') === 'bozza' ? '<div class="small muted">Quando il preventivo è segnato come inviato, se il cliente non risponde entro 7 giorni te lo ricordo.</div>' : ''}
+    <div id="linkBox" class="stack"></div>
     <div id="pubBox" class="stack"></div>
   `, null, { extra: indietro ? '<button type="button" class="btn" data-act="pdfBack">‹ Torna indietro</button>' : '' });
 }
@@ -5756,7 +5849,7 @@ document.addEventListener('click', async e => {
       const saved = salvaModulo(new FormData($('#sheetForm')));
       let bytes; try { bytes = creaModulo({ mod: { ...saved, clienteDati: trovaCliente(saved.cliente) || {} }, azienda: AZ(), immagini: IMG }); } catch (err) { console.warn(err); toast('Non sono riuscito a creare il PDF'); break; }
       const nome = pubModulo(saved, saved.titolo).titolo + '.pdf';
-      mostraPdf(bytes, nome, 'Modulo pronto', () => sheetModulo(S.moduli.find(x => x.id === saved.id) || saved, false), pubModulo(saved, saved.titolo)); break;
+      mostraPdf(bytes, nome, 'Modulo pronto', () => sheetModulo(S.moduli.find(x => x.id === saved.id) || saved, false), pubModulo(saved, saved.titolo), { tipo: 'modulo', kind: 'moduli', id: saved.id, cliente: saved.cliente || '' }); break;
     }
     case 'siNo': { const h = $('#f_' + b.dataset.for); const v = h.value === arg ? '' : arg; h.value = v; b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.arg === v))); break; }
     case 'tabRiga': { const c = (modEdit?.mod.campi || []).find(x => x.id === arg); $('#tab_' + arg).insertAdjacentHTML('beforeend', rigaTab(c?.colonne || ['Voce'])); break; }
@@ -5838,7 +5931,7 @@ document.addEventListener('click', async e => {
       apriPdf('preventivo', saved, () => sheetPrev(S.preventivi.find(x => x.id === saved.id) || saved));
       break;
     }
-    case 'consPdf': { const x = S[arg].find(r => r.id === id); if (!x) break; const adj = leggiAgg(), fir = $('#f_consFirma')?.value || '', firData = fir ? (fir === x.consFirma && x.consFirmaData || TODAY) : ''; if (JSON.stringify(adj) !== JSON.stringify(x.consAgg || {}) || fir !== (x.consFirma || '')) store.put(arg, id, { ...stripId(x), consAgg: adj, consFirma: fir, consFirmaData: firData }); const doc0 = docDaLavoro(x, arg, AZ()); doc0.firma = fir; doc0.firmaData = firData; doc0.iva = $('#f_iva')?.value || doc0.iva; doc0.consRef = x.gruppoCons?.id ? refCons(lavoriGruppo(x.gruppoCons.id)) : refCons([[arg, x]]); apriPdf('consuntivo', conAggiustamenti(doc0, adj), () => sheetCons(arg, id)); break; }
+    case 'consPdf': { const x = S[arg].find(r => r.id === id); FIRMA_CTX = x ? { tipo: 'consuntivo', kind: arg, id } : null; if (!x) break; const adj = leggiAgg(), fir = $('#f_consFirma')?.value || '', firData = fir ? (fir === x.consFirma && x.consFirmaData || TODAY) : ''; if (JSON.stringify(adj) !== JSON.stringify(x.consAgg || {}) || fir !== (x.consFirma || '')) store.put(arg, id, { ...stripId(x), consAgg: adj, consFirma: fir, consFirmaData: firData }); const doc0 = docDaLavoro(x, arg, AZ()); doc0.firma = fir; doc0.firmaData = firData; doc0.iva = $('#f_iva')?.value || doc0.iva; doc0.consRef = x.gruppoCons?.id ? refCons(lavoriGruppo(x.gruppoCons.id)) : refCons([[arg, x]]); apriPdf('consuntivo', conAggiustamenti(doc0, adj), () => sheetCons(arg, id)); break; }
     case 'pdfShare': if (pdfCorrente) navigator.share({ files: [pdfCorrente.file], title: pdfCorrente.file.name }).catch(err => { if (err.name !== 'AbortError') toast('Condivisione non riuscita: usa "Apri il PDF"'); }); break;
     case 'pdfDown': if (pdfCorrente) { const a = Object.assign(document.createElement('a'), { href: pdfCorrente.url, download: pdfCorrente.file.name }); document.body.appendChild(a); a.click(); a.remove(); } break;
     case 'pdfBack': if (pdfCorrente?.indietro) pdfCorrente.indietro(); break;
@@ -5866,6 +5959,12 @@ document.addEventListener('click', async e => {
     case 'editListino': sheetListino(); break;
     case 'listinoIndietro': listinoIndietro(b); break;
     case 'condPrivScrivi': sheetCondPriv(); break;
+    case 'linkFirmaCrea': creaLinkFirma(b); break;
+    case 'linkFirmaAnnulla': { if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Annullo? Tocca di nuovo'; break; }
+      const { error } = await store.tabella('link_firma').update({ annullato: true }).eq('id', id); toast(error ? 'Non sono riuscito ad annullarlo: riprova' : 'Link annullato: il cliente non può più firmare'); boxLinkFirma(); break; }
+    case 'linkFirmaManda': if (navigator.share) navigator.share({ title: pdfCorrente?.firma?.titolo || 'Documento da firmare', text: `Le invio ${NOME_TIPO_FIRMA[pdfCorrente?.firma?.tipo] || 'il documento'} da firmare (il link vale 15 giorni):`, url: arg }).catch(() => {}); else { navigator.clipboard?.writeText(arg); toast('Link copiato'); } break;
+    case 'linkFirmaCopiaLink': navigator.clipboard?.writeText(arg).then(() => toast('Link copiato'), () => toast('Tieni premuto sul link per copiarlo')); break;
+    case 'linkFirmaCopia': { try { const by = await bytesDi(arg), f = pdfCorrente?.firma; mostraPdf(by, `${(f?.titolo || 'Documento')} - firmato.pdf`, 'Copia firmata', null, null); } catch { toast('Non riesco ad aprire il PDF firmato: riprova'); } break; }
     case 'listinoVedi': {
       // il tuo PDF caricato, se c'è; se no quello che crea l'app dal listino
       document.getElementById('drawer') && chiudiMenu?.();

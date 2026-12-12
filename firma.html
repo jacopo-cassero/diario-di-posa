@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Firma del documento</title>
+<style>
+  :root { --ant: #2D2D2D; --ara: #E9AB3C; --gr: #6b6b6b; --bg: #f4f2ee; --line: #dddddd; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ant); background: var(--bg); }
+  header { background: var(--ant); color: #fff; padding: 14px 18px calc(14px); }
+  header .az { font-weight: 800; letter-spacing: .04em; text-transform: uppercase; font-size: 15px; }
+  header .az::after { content: ""; display: block; width: 36px; height: 3px; background: var(--ara); margin-top: 6px; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px 14px 60px; }
+  h1 { font-size: 21px; margin: 6px 0 2px; }
+  .muted { color: var(--gr); font-size: 14px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 14px 0; }
+  #pagine canvas { width: 100%; height: auto; display: block; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+  label.f { display: block; margin: 10px 0; font-size: 14px; color: var(--gr); }
+  label.f input { display: block; width: 100%; margin-top: 4px; font: inherit; color: var(--ant); padding: 11px 12px; border: 1px solid #bbb; border-radius: 8px; }
+  .pad { width: 100%; height: 190px; border: 1.5px dashed #aaa; border-radius: 8px; background: #fff; touch-action: none; display: block; }
+  .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; font-size: 15px; }
+  .check input { width: 22px; height: 22px; margin-top: 1px; flex: none; }
+  .btn { display: inline-block; font: inherit; font-weight: 700; padding: 13px 18px; border-radius: 10px; border: 1.5px solid var(--ant); background: #fff; color: var(--ant); text-decoration: none; cursor: pointer; }
+  .btn.primary { background: var(--ara); border-color: var(--ara); width: 100%; font-size: 17px; }
+  .btn[disabled] { opacity: .55; }
+  .link { background: none; border: 0; color: #1a5fb4; font: inherit; font-size: 14px; padding: 0; cursor: pointer; text-decoration: underline; }
+  .err { background: #fdecea; border: 1px solid #f5c2bd; color: #8a1c12; border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+  .ok { background: #edf7ee; border: 1px solid #b9dfbd; border-radius: 12px; padding: 16px; margin: 14px 0; }
+  .ok h2 { margin: 0 0 6px; font-size: 20px; }
+  .small { font-size: 13px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><div class="az" id="az">Firma del documento</div></header>
+<main>
+  <div id="caricamento" class="muted">Apro il documento…</div>
+  <div id="errore" class="err" hidden></div>
+
+  <section id="doc" hidden>
+    <div class="muted" id="perChi"></div>
+    <h1 id="titolo"></h1>
+    <div class="muted small" id="scade"></div>
+    <div class="card">
+      <div class="row"><b>Il documento</b><a class="btn" id="scarica" download>Scarica il PDF</a></div>
+      <p class="muted small">Leggilo con calma prima di firmare: se qualcosa non torna, non firmare e contatta chi te lo ha mandato.</p>
+      <div id="pagine"></div>
+    </div>
+
+    <form class="card" id="modulo" autocomplete="on">
+      <b>Firma</b>
+      <label class="f">Nome e cognome<input id="nome" name="nome" required maxlength="120" autocomplete="name" placeholder="Es. Mario Rossi"></label>
+      <div class="row"><span class="muted">Firma qui con il dito (dal computer con il mouse)</span><button type="button" class="link" id="cancella">Cancella</button></div>
+      <canvas class="pad" id="pad"></canvas>
+      <label class="check"><input type="checkbox" id="accetto" required><span>Ho letto il documento e lo accetto, con i termini e le condizioni che contiene.</span></label>
+      <button class="btn primary" id="firmo" type="submit">Firmo</button>
+      <p class="muted small">La firma è una firma elettronica semplice: insieme al tuo nome vengono registrati data e ora e il dispositivo usato. Dopo la firma puoi scaricare la tua copia.</p>
+    </form>
+  </section>
+
+  <section id="fatto" class="ok" hidden>
+    <h2>Grazie, documento firmato</h2>
+    <div id="fattoTesto"></div>
+    <p><button class="btn" id="copia" type="button">Scarica la copia firmata</button></p>
+    <p class="muted small">Riceverai la copia anche da chi ti ha mandato il link. Puoi chiudere questa pagina.</p>
+  </section>
+</main>
+<script src="config.js"></script>
+<script type="module">
+import { pdfFirmatoLink, quandoIt, sha256, jpegDaDataUrl } from './firma-pdf.js';
+
+const $ = s => document.querySelector(s);
+const codice = decodeURIComponent(location.hash.replace(/^#/, '').trim());
+const C = window.DIARIO_CONFIG || {};
+let info = null, bytes = null;
+
+async function rpc(nome, args) {
+  const r = await fetch(`${C.supabaseUrl}/rest/v1/rpc/${nome}`, { method: 'POST', headers: { apikey: C.supabaseAnonKey, Authorization: `Bearer ${C.supabaseAnonKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+  const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch {}
+  if (!r.ok) throw new Error((j && j.message) || 'Errore di collegamento: riprova tra poco');
+  return j;
+}
+const errore = m => { $('#caricamento').hidden = true; const e = $('#errore'); e.textContent = m; e.hidden = false; };
+
+async function mostraPdf() {
+  const L = await import('./vendor/pdfjs/pdf.min.js');
+  L.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.js', location.href).href;
+  const pdf = await L.getDocument({ data: bytes.slice() }).promise, box = $('#pagine');
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i), vp = pg.getViewport({ scale: Math.min(2, (box.clientWidth * (devicePixelRatio || 1)) / pg.getViewport({ scale: 1 }).width) });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; box.append(c);
+    await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  }
+}
+function salvaFile(b, nome) {
+  const u = URL.createObjectURL(new Blob([b], { type: 'application/pdf' }));
+  const a = Object.assign(document.createElement('a'), { href: u, download: nome }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+const nomeFile = s => String(s || 'Documento').replace(/[\\/:*?"<>|]+/g, '-').trim();
+
+async function copiaFirmata(firmato, firmatario, firmaDataUrl) {
+  const out = await pdfFirmatoLink(bytes, { titolo: info.titolo, firmatario, firmato, hash: info.pdf_hash, firmaJpeg: jpegDaDataUrl(firmaDataUrl), azienda: info.azienda });
+  salvaFile(out, nomeFile(info.titolo) + ' - firmato.pdf');
+}
+function finito(firmato, firmatario, firmaDataUrl) {
+  $('#doc').hidden = true; $('#fatto').hidden = false;
+  $('#fattoTesto').textContent = `Firmato da ${firmatario} il ${quandoIt(firmato)}.`;
+  $('#copia').onclick = () => copiaFirmata(firmato, firmatario, firmaDataUrl).catch(() => alert('Non sono riuscito a preparare la copia: riprova.'));
+  if (!bytes) $('#copia').hidden = true;
+}
+
+/* firma col dito */
+const pad = $('#pad'); let vuota = true, disegno = false, ultimo = null;
+function preparaPad() {
+  const r = pad.getBoundingClientRect(), d = devicePixelRatio || 1;
+  pad.width = r.width * d; pad.height = r.height * d;
+  const g = pad.getContext('2d'); g.scale(d, d); g.fillStyle = '#fff'; g.fillRect(0, 0, r.width, r.height);
+  g.lineWidth = 2.4; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#111'; vuota = true;
+}
+const punto = e => { const r = pad.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+pad.addEventListener('pointerdown', e => { disegno = true; ultimo = punto(e); pad.setPointerCapture(e.pointerId); e.preventDefault(); });
+pad.addEventListener('pointermove', e => {
+  if (!disegno) return; const p = punto(e), g = pad.getContext('2d');
+  g.beginPath(); g.moveTo(...ultimo); g.lineTo(...p); g.stroke(); ultimo = p; vuota = false; e.preventDefault();
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => pad.addEventListener(t, () => { disegno = false; }));
+$('#cancella').onclick = preparaPad;
+
+$('#modulo').addEventListener('submit', async e => {
+  e.preventDefault();
+  const nome = $('#nome').value.trim();
+  if (nome.length < 3) return alert('Scrivi nome e cognome');
+  if (vuota) return alert('Fai la firma nel riquadro');
+  if (!$('#accetto').checked) return alert('Spunta «Ho letto il documento e lo accetto»');
+  const b = $('#firmo'); b.disabled = true; b.textContent = 'Firmo…';
+  try {
+    // firma su fondo bianco, ridotta, in JPEG
+    const w = 600, h = Math.round(600 * pad.height / pad.width), c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(pad, 0, 0, w, h);
+    const jpeg = c.toDataURL('image/jpeg', 0.85);
+    const r = await rpc('firma_link', { codice, nome, firma_jpeg: jpeg, dispositivo: navigator.userAgent });
+    finito(r.firmato, r.firma_nome, jpeg);
+  } catch (err) { alert(err.message); b.disabled = false; b.textContent = 'Firmo'; }
+});
+
+(async () => {
+  if (!codice || !C.supabaseUrl) return errore('Link non valido: chiedi un link nuovo a chi te lo ha mandato.');
+  try { info = await rpc('apri_link_firma', { codice }); }
+  catch (e) { return errore(e.message); }
+  $('#az').textContent = info.azienda || 'Firma del documento';
+  document.title = `${info.titolo} · firma`;
+  if (info.pdf_url) {
+    try {
+      const r = await fetch(info.pdf_url); if (!r.ok) throw new Error();
+      bytes = new Uint8Array(await r.arrayBuffer());
+      if (await sha256(bytes) !== info.pdf_hash) { bytes = null; return errore('Il documento non corrisponde a quello inviato: non firmare e contatta chi te lo ha mandato.'); }
+    } catch { if (!info.firmato) return errore('Non riesco a scaricare il documento: riprova tra poco.'); }
+  }
+  $('#caricamento').hidden = true;
+  if (info.firmato) return finito(info.firmato, info.firma_nome, info.firma_jpeg);
+  $('#doc').hidden = false;
+  $('#perChi').textContent = info.cliente ? `Per ${info.cliente}` : '';
+  $('#titolo').textContent = info.titolo;
+  $('#scade').textContent = `Il link vale fino al ${new Date(info.scade).toLocaleDateString('it-IT', { timeZone: 'Europe/Rome', day: 'numeric', month: 'long', year: 'numeric' })}.`;
+  const u = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  $('#scarica').href = u; $('#scarica').download = nomeFile(info.titolo) + '.pdf';
+  preparaPad(); addEventListener('resize', () => { if (vuota) preparaPad(); });
+  try { await mostraPdf(); } catch (e) { console.warn(e); $('#pagine').innerHTML = '<p class="muted">Non riesco a mostrare il PDF qui: usa «Scarica il PDF» per leggerlo.</p>'; }
+})();
+</script>
+</body>
+</html>

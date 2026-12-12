@@ -1,6 +1,6 @@
 // Service worker: fa funzionare l'app senza rete e riceve le notifiche.
-const VERSIONE = 'ddp-v147';
-const FILE = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'styles.css', 'app.js', 'store.js', 'logica.js', 'listino.js', 'pdf.js', 'pdf-metrics.js', 'documento.js', 'moduli.js', 'moduli-posizioni.js', 'calendario-ics.js', 'listino-import.js',
+const VERSIONE = 'ddp-v148';
+const FILE = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'styles.css', 'app.js', 'store.js', 'logica.js', 'listino.js', 'pdf.js', 'pdf-metrics.js', 'documento.js', 'moduli.js', 'moduli-posizioni.js', 'calendario-ics.js', 'listino-import.js', 'firma-pdf.js',
   'icone/icona-192.png', 'icone/icona-512.png', 'icone/apple-touch-icon.png', 'icone/icona-iphone-nera.png', 'icone/favicon-64.png', 'icone/logo-scritta.png', 'icone/logo-cassero.jpg', 'icone/badge-posaclima.jpg', 'icone/badge-dekra.jpg',
   'moduli/rapporto-assistenza.jpg', 'moduli/scheda-manutenzione.jpg', 'moduli/consenso-foto-video.jpg', 'moduli/verbale-collaudo.jpg', 'moduli/verbale-installazione.jpg',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'];
@@ -27,7 +27,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(req).then(r => r || fetch(req).then(res => { const c = res.clone(); caches.open(VERSIONE).then(x => x.put(req, c)); return res; })));
     return;
   }
-  if (url.pathname.endsWith('/sw.js')) return;
+  if (url.pathname.endsWith('/sw.js') || url.pathname.endsWith('/firma.html')) return; // la pagina di firma del cliente: sempre dalla rete
   e.respondWith(caches.open(VERSIONE).then(c =>
     c.match(req, { ignoreSearch: true })
       .then(r => r || (req.mode === 'navigate' ? c.match('./').then(x => x || c.match('index.html')) : undefined))
