@@ -509,10 +509,10 @@ function sheetLavRiv(l, modifica = false) {
       <div class="small muted">${esc(quando)}${ora ? ' · ' + esc(ora) : ''}. Inserisci o correggi i dati del cliente e le note: l'installatore riceve l'avviso e vede che cosa hai cambiato.${l.data ? ' Per le date usa «Le giornate» nella scheda.' : ''} Foto e documenti li aggiungi nella scheda.</div>
       ${F('Cliente finale', inp('lr_rif', l.riferimento || '', 'text', 'placeholder="Es. Sig. Rossi"'))}
       ${F('Indirizzo del cantiere', inp('lr_ind', l.indirizzo || '', 'text', 'placeholder="Comune e indirizzo"'))}
-      ${F('Telefono del cliente', inp('lr_tel', l.telefono || '', 'tel', 'placeholder="Facoltativo"'))}
+      ${campiTel(l, 'lr_')}
       ${'noteRiv' in l ? F('Note per l\'installazione', `<textarea name="lr_note" id="f_lr_note" rows="4" maxlength="2000" placeholder="Es. citofono Rossi, scarico dal cortile, vetri già in cantiere">${esc(l.noteRiv || '')}</textarea>`) : ''}`,
     async fd => {
-      const dati = { riferimento: String(fd.get('lr_rif') || '').trim(), indirizzo: String(fd.get('lr_ind') || '').trim(), telefono: String(fd.get('lr_tel') || '').trim(), ...('noteRiv' in l ? { noteRiv: String(fd.get('lr_note') || '').trim() } : {}) };
+      const dati = { riferimento: String(fd.get('lr_rif') || '').trim(), indirizzo: String(fd.get('lr_ind') || '').trim(), ...leggiTel(fd, 'lr_'), ...('noteRiv' in l ? { noteRiv: String(fd.get('lr_note') || '').trim() } : {}) };
       if (!dati.indirizzo && !l.daProgrammare) throw Object.assign(new Error('vuoto'), { userMsg: 'Scrivi l\'indirizzo del cantiere' });
       let esito;
       try { esito = await store.rpc('modifica_lavoro_rivenditore', { tipo: l.kind, lavoro: l.id, dati }); }
@@ -532,7 +532,7 @@ function sheetLavRiv(l, modifica = false) {
       <div class="fieldset"><span class="fs-t">Cliente e cantiere</span>
         <div><div class="small muted">Cliente finale</div><b>${esc(l.riferimento || '—')}</b></div>
         <div><div class="small muted">Indirizzo</div>${l.indirizzo ? `<a href="${mappa}" target="_blank" rel="noopener">${esc(l.indirizzo)}</a>` : '—'}</div>
-        <div><div class="small muted">Telefono</div>${l.telefono ? `<a href="tel:${esc(l.telefono.replace(/\s+/g, ''))}">${esc(l.telefono)}</a>` : '—'}</div>
+        <div><div class="small muted">Telefono</div>${telefoni(l).length ? `<div class="links">${telLinks(l)}</div>` : '—'}</div>
         ${l.modificato ? `<div class="small muted">Dati corretti da te il ${quandoMod(l.modificato)}</div>` : ''}
       </div>
       ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' || soloGuarda() ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
@@ -753,7 +753,7 @@ function cardDip(x) {
   return `<div class="card dipcard"><div class="row between"><span class="t">${x.kind === 'lavori' ? 'Posa' : 'Intervento'} · ${esc(x.cliente || '')}${rifDi(x) ? `<small class="rif">Rif. ${esc(rifDi(x))}</small>` : ''}</span>${mio.fatto ? '<span class="chip ok">Fatto</span>' : x.urgente ? '<span class="chip bad">Urgente</span>' : ''}</div>
     <div class="small"><b>${giorni}</b></div>
     ${x.indirizzo ? `<div class="small">${svg('pin', 'i')} ${esc(x.indirizzo)}</div>` : ''}
-    ${x.telefono ? `<div class="small"><a href="tel:${esc(x.telefono)}">${esc(x.telefono)}</a></div>` : ''}
+    ${telefoni(x).length ? `<div class="small links">${telLinks(x)}</div>` : ''}
     ${voci.length ? `<div class="small">${voci.map(v => `${num(v.qta)} ${esc(v.unita || '')} ${esc(v.descr)}`).join(' · ')}</div>` : x.installato ? `<div class="small">${esc(x.installato)}</div>` : ''}
     ${x.descrizione ? `<div class="small prewrap">${esc(x.descrizione)}</div>` : ''}
     ${x.note ? `<div class="small muted">${esc(x.note)}</div>` : ''}
@@ -2510,6 +2510,17 @@ function boxNoteSospesi(x) {
     <div class="small muted">${x.sospInt && S.interventi.some(i => i.id === x.sospInt && !['completato', 'annullato'].includes(i.stato)) ? 'C\'è già l\'intervento da programmare per completarle (in Interventi): si aggiorna da solo.' : 'Quando scrivi una cosa da completare creo da solo l\'intervento da programmare, e il rivenditore lo vede.'}</div>
   </div>`;
 }
+/* Telefoni del cliente: due numeri, ognuno con «di chi è» (marito, moglie, proprietario…) */
+const CHI_TEL = ['Marito', 'Moglie', 'Proprietario', 'Proprietaria', 'Inquilino', 'Inquilina', 'Figlio', 'Figlia', 'Portineria', 'Amministratore', 'Ufficio', 'Referente'];
+const telefoni = x => [[x?.telefono, x?.telefonoChi], [x?.telefono2, x?.telefono2Chi]].map(([n, c]) => ({ n: String(n || '').trim(), chi: String(c || '').trim() })).filter(t => t.n);
+const telTesto = x => telefoni(x).map(t => t.n + (t.chi ? ` (${t.chi})` : '')).join(' · ');
+const telLinks = (x, pre = '') => telefoni(x).map(t => `<a href="tel:${esc(t.n.replace(/\s+/g, ''))}">${esc(pre)}${t.chi ? esc(t.chi) + ' ' : ''}${esc(t.n)}</a>`).join(' ');
+function campiTel(x, pref = '', etichetta = 'Telefono del cliente') {
+  return `<div class="g2">${F(etichetta, inp(pref + 'telefono', x?.telefono || '', 'tel', 'placeholder="Facoltativo"'))}${F('Di chi è', inp(pref + 'telefonoChi', x?.telefonoChi || '', 'text', 'list="chiTel" placeholder="Es. moglie"'))}</div>
+    <div class="g2">${F('Secondo telefono', inp(pref + 'telefono2', x?.telefono2 || '', 'tel', 'placeholder="Facoltativo"'))}${F('Di chi è', inp(pref + 'telefono2Chi', x?.telefono2Chi || '', 'text', 'list="chiTel" placeholder="Es. proprietario"'))}</div>
+    <datalist id="chiTel">${CHI_TEL.map(c => `<option value="${c}">`).join('')}</datalist>`;
+}
+const leggiTel = (fd, pref = '') => Object.fromEntries(['telefono', 'telefonoChi', 'telefono2', 'telefono2Chi'].map(k => [k, String(fd.get(pref + k) || '').trim()]));
 /** Cose da completare ancora aperte → un intervento «da programmare» collegato, creato e tenuto aggiornato da solo. */
 function intDaSospesiAuto(kind, id) {
   const src = S[kind]?.find(x => x.id === id); if (!src || src.esempio) return;
@@ -2552,7 +2563,7 @@ function intCard(i, giorno = '') {
     ${i.descrizione ? `<div class="prewrap">${esc(i.descrizione)}</div>` : ''}
     ${rigaNoteSospesi(i, 'interventi')}
     <div class="meta"><span class="chip ${st[2]}">${st[1]}</span>${u[0] !== 'normale' ? `<span class="chip ${u[2]}">${u[1]}</span>` : ''}<span>Richiesto ${fmtD(i.data, { day: 'numeric', month: 'short' })}</span>${i.dataProg ? `<span>Fissato <b>${fmtD(i.dataProg, { day: 'numeric', month: 'short' })}</b></span>` : ''}${V.length ? `<span>Già passato ${V.map(v => fmtD(v.data, { day: 'numeric', month: 'short' })).join(', ')}</span>` : ''}${i.esempio ? '<span class="chip ex">esempio</span>' : ''}</div>
-    ${i.telefono || i.indirizzo || cliDi(i) ? `<div class="links">${linkCli(i)}${i.telefono ? `<a href="tel:${esc(i.telefono.replace(/\s/g, ''))}">Chiama ${esc(i.telefono)}</a>` : ''}${i.indirizzo ? `<a href="https://maps.apple.com/?q=${encodeURIComponent(i.indirizzo)}" target="_blank" rel="noopener">Mappa</a>` : ''}</div>` : ''}
+    ${i.telefono || i.indirizzo || cliDi(i) ? `<div class="links">${linkCli(i)}${telLinks(i, 'Chiama ')}${i.indirizzo ? `<a href="https://maps.apple.com/?q=${encodeURIComponent(i.indirizzo)}" target="_blank" rel="noopener">Mappa</a>` : ''}</div>` : ''}
     ${dettaglioPrev(i)}
     ${vis ? '' : i.dataProg || i.stato === 'completato' ? `<div class="row fattorow">${bottoneForse('interventi', i)}${bottoneFatto('interventi', i)}${puoRiprog ? `<button type="button" class="btn sm" data-act="intRiprog" data-id="${esc(i.id)}">${svg('cal', 'i')} Non finito: riprogramma</button>` : ''}</div>` : ['aperto', 'in_corso'].includes(i.stato || 'aperto') ? `<div class="row fattorow"><button type="button" class="btn sm" data-act="intFissa" data-id="${esc(i.id)}">${svg('cal', 'i')} Fissa data</button></div>` : ''}
   </div>`;
@@ -2689,7 +2700,7 @@ function dettaglioOggi(kind, x, k, focus) {
   const diaQui = (x.diario || []).filter(e => e.data === k);
   return `<div class="stack oggidett">
     ${ind ? `<div class="row oggiind"><span>${svg('pin', 'i')} ${esc(ind)}</span></div>` : ''}
-    <div class="row">${ind ? `<a class="btn sm" href="https://maps.apple.com/?q=${encodeURIComponent(ind)}" target="_blank" rel="noopener">${svg('pin', 'i')} Mappe</a>` : ''}${tel ? `<a class="btn sm" href="tel:${esc(tel.replace(/\s+/g, ''))}">${svg('tel', 'i')} Chiama</a><a class="btn sm" href="https://wa.me/${telWa(tel)}" target="_blank" rel="noopener">${svg('chat', 'i')} WhatsApp</a>` : ''}</div>
+    <div class="row">${ind ? `<a class="btn sm" href="https://maps.apple.com/?q=${encodeURIComponent(ind)}" target="_blank" rel="noopener">${svg('pin', 'i')} Mappe</a>` : ''}${telefoni(x).map(t => `<a class="btn sm" href="tel:${esc(t.n.replace(/\s+/g, ''))}">${svg('tel', 'i')} Chiama${t.chi ? ' ' + esc(t.chi.toLowerCase()) : telefoni(x).length > 1 ? ' ' + esc(t.n) : ''}</a><a class="btn sm" href="https://wa.me/${telWa(t.n)}" target="_blank" rel="noopener">${svg('chat', 'i')} WhatsApp</a>`).join('')}</div>
     ${cosa ? `<div><div class="fs-t">Cosa c'è da fare</div><div class="prewrap">${esc(cosa)}</div></div>` : ''}
     ${righe.length ? `<div><div class="fs-t">Voci e regolazioni</div><ul class="oggivoci">${righe.map(r => `<li><span>${esc(r.descr || r.nome)}</span>${n2(r.qta) ? `<b class="num">${num(r.qta, n2(r.qta) % 1 ? 2 : 0)}${r.unita && r.unita !== 'pz' ? ' ' + esc(r.unita) : ''}</b>` : ''}</li>`).join('')}</ul></div>` : ''}
     ${mats.length ? `<div><div class="fs-t">Materiali</div><div class="small">${mats.map(m => esc(`${n2(m.qta) ? num(m.qta, 0) + ' × ' : ''}${m.nome}`)).join(' · ')}</div></div>` : ''}
@@ -3945,7 +3956,7 @@ function sheetChiuso(kind, x) {
       <div class="fieldset"><span class="fs-t">Rivenditore e cliente</span>
         <div class="small"><b>${esc(x.cliente || '—')}</b>${x.sede ? ' · ' + esc(x.sede) : ''}</div>
         ${cfin ? `<div class="small">Cliente finale: ${esc(cfin)}</div>` : ''}
-        ${x.telefono ? `<div class="small">Tel. ${esc(x.telefono)}</div>` : ''}
+        ${telefoni(x).length ? `<div class="small">Tel. ${esc(telTesto(x))}</div>` : ''}
         ${(pos ? x.installato : x.descrizione) ? `<div class="small muted prewrap">${esc(pos ? x.installato : x.descrizione)}</div>` : ''}
       </div>
       <div class="fieldset"><span class="fs-t">Documenti</span><div class="files">${doc.join('')}</div></div>
@@ -3972,7 +3983,7 @@ function togliGiornoLocale(l, g) {
   if (g === i) ni = piuGiorni(i, 1); else if (g === f) nf = piuGiorni(f, -1);
   else {
     nf = piuGiorni(g, -1); const ci = piuGiorni(g, 1);
-    const pick = ['cliente', 'clienteId', 'sede', 'riferimento', 'indirizzo', 'telefono', 'oraInizio', 'oraFine', 'tuttoGiorno', 'forse', 'soloFeriali', 'calcolo'];
+    const pick = ['cliente', 'clienteId', 'sede', 'riferimento', 'indirizzo', 'telefono', 'telefonoChi', 'telefono2', 'telefono2Chi', 'oraInizio', 'oraFine', 'tuttoGiorno', 'forse', 'soloFeriali', 'calcolo'];
     const c = Object.fromEntries(pick.filter(k => l[k] !== undefined).map(k => [k, l[k]]));
     cont = store.put('lavori', null, { ...c, data: ci, dataFine: f > ci ? f : '', righe: [], orariGiorni: tra(ci, f), parteDi: l.id, note: `Continua la posa iniziata il ${dIt(i)}` });
   }
@@ -4003,7 +4014,7 @@ function sheetLav(l, prefill) {
     ${campoOrario(l, 'lav')}
     <div class="row between small"><span class="muted" id="giorniInfo"></span><label class="check small"><input type="checkbox" name="forse" id="f_forse" ${l.forse ? 'checked' : ''}> Data forse (non ancora sicura)</label><label class="check small" id="wrapFeriali" hidden><input type="checkbox" id="f_soloFeriali" name="soloFeriali" ${l.soloFeriali !== false ? 'checked' : ''}> Salta i giorni non lavorativi</label></div>
     ${F('Indirizzo cantiere', inp('indirizzo', l.indirizzo, 'text', 'placeholder="Via, civico, comune"'))}
-    ${F('Telefono del cliente', inp('telefono', l.telefono, 'tel', 'placeholder="Facoltativo"'))}
+    ${campiTel(l)}
     ${isNew && l.preventivoId ? '' : boxPrevLavoro(l, 'lavori')}
     ${campoSquadra(l)}
     ${F('Calcolo della giornata', sel('calcolo', [['pezzo', 'A pezzo · voci del listino'], ['ore', 'A ore · tariffa oraria']], calcolo))}
@@ -4048,7 +4059,7 @@ function sheetLav(l, prefill) {
     if (kmG > 0) righe = [...righe, { ...rigaKm(kmG * gg, n2(fd.get('euroKm'))), descr: gg > 1 ? `Trasferta (${gg} giorni × ${num(kmG, 1)} km)` : 'Trasferta', kmGiorno: kmG, giorni: gg }];
     if (gg > 1) installato = [installato, `${gg} giorni`].filter(Boolean).join(', ');
     if (kmG > 0) installato = [installato, `trasferta ${num(kmG * gg, 1)} km`].filter(Boolean).join(', ');
-    const d = { riferimento: String(fd.get('riferimento') || '').trim(), data: fd.get('data'), dataFine, soloFeriali, urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, cliente: fd.get('cliente').trim(), indirizzo: fd.get('indirizzo').trim(), telefono: String(fd.get('telefono') || '').trim(), calcolo: modo, installato, pezzi, ore, importo: n2(fd.get('importo')), righe, materiali: mats, amm: fd.get('amm'), note: String(fd.get('note') || '').trim(), sospesi: leggiSospesi(), cartellaId: fd.get('cartellaId') || '', cartellaUrl: fd.get('cartellaUrl').trim(), allegati: sheetFiles };
+    const d = { riferimento: String(fd.get('riferimento') || '').trim(), data: fd.get('data'), dataFine, soloFeriali, urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, cliente: fd.get('cliente').trim(), indirizzo: fd.get('indirizzo').trim(), ...leggiTel(fd), calcolo: modo, installato, pezzi, ore, importo: n2(fd.get('importo')), righe, materiali: mats, amm: fd.get('amm'), note: String(fd.get('note') || '').trim(), sospesi: leggiSospesi(), cartellaId: fd.get('cartellaId') || '', cartellaUrl: fd.get('cartellaUrl').trim(), allegati: sheetFiles };
     { const cur = !isNew && S.lavori.find(x => x.id === l.id); const pv = cur ? cur.preventivoId : l.preventivoId; if (pv) d.preventivoId = pv; }
     if (l.esempio) d.esempio = true;
     d.clienteId = assicuraCliente(d.cliente);
@@ -4107,7 +4118,7 @@ function sheetInt(i, day, prefill) {
     ${F('Riferimento', inp('riferimento', i.riferimento, 'text', 'placeholder="Es. Sig. Rossi (cliente finale), referente in cantiere" list="riflist"'))}
     <div class="cliline small" id="cliInfo"></div>
     <div id="cantBox" class="stack" data-scelto="${esc(i.cantiereId || '')}"></div><input type="hidden" id="f_cantiereId" name="cantiereId" value="${esc(i.cantiereId || '')}">
-    ${F('Telefono', inp('telefono', i.telefono, 'tel'))}
+    ${campiTel(i, '', 'Telefono')}
     ${F('Indirizzo', inp('indirizzo', i.indirizzo))}
     ${campoSquadra(i)}
     ${boxPrevLavoro(i, 'interventi')}
@@ -4128,7 +4139,7 @@ function sheetInt(i, day, prefill) {
     ${filesBox()}
   `, async fd => {
     const mats = readMats(fd);
-    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), telefono: fd.get('telefono').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles };
+    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles };
     if (d.dataProg && d.stato === 'aperto') d.stato = 'programmato';
     if (!d.dataProg && d.stato === 'programmato') d.stato = 'aperto';
     d.note = String(fd.get('note') || '').trim(); d.sospesi = leggiSospesi();

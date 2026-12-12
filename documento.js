@@ -234,7 +234,7 @@ export function docDaLavoro(x, tipoLavoro, azienda) {
   return {
     data: L ? x.data : (x.dataProg || x.data),
     dataFine: L ? (x.dataFine || '') : '',
-    cliente: { nome: x.cliente, telefono: x.telefono || '' },
+    cliente: { nome: x.cliente, telefono: [[x.telefono, x.telefonoChi], [x.telefono2, x.telefono2Chi]].filter(([n]) => String(n || '').trim()).map(([n, c]) => String(n).trim() + (c ? ` (${c})` : '')).join(' · ') },
     riferimento: x.riferimento ?? x.clienteFinale ?? '',
     cantiere: x.indirizzo,
     oggetto: '', // la descrizione è già nelle voci della tabella
