@@ -5218,11 +5218,12 @@ async function sheetRapporto(kind, id) {
     ${GESTORE() ? `<label class="check"><input type="checkbox" name="cons" ${x.consRap ? 'checked' : ''}> Usalo come consuntivo (i prezzi vengono inclusi)</label>
     <div class="small muted" style="margin-top:-6px">Il lavoro passa nella pagina Consuntivi con il totale del rapporto: da lì segui se è da fatturare, da incassare o incassato.${x.consRap ? ` Già usato come consuntivo il ${fmtD(x.consRap, { day: 'numeric', month: 'long' })}.` : ''}</div>` : ''}
     ${foto.length ? `<label class="check"><input type="checkbox" name="foto" checked> Includi le foto (${foto.length})</label>` : ''}
+    ${String(AZ().condizioniPrivati || '').trim() ? `<label class="check"><input type="checkbox" name="cond" ${privatoDi(x) ? 'checked' : ''}> Aggiungi i termini e condizioni per i privati${privatoDi(x) ? ' (cliente privato)' : ''}</label>` : ''}
     ${altri.length ? `<div class="small muted">Gli altri allegati (${altri.map(f => esc(f.nome)).join(', ')}) sono elencati nel rapporto: mandali insieme al PDF se servono.</div>` : ''}
     ${(() => { const chiavi = new Set(rivs.map(m => chiaveGruppo(m))); return gruppiRiv().filter(g => chiavi.has(g.key)); })().map(g => `<label class="check"><input type="checkbox" name="pubblica" value="${esc(g.primo)}" checked> <span>Metti il rapporto nella cartella di <b>${esc(g.nome)}</b>${g.membri.length > 1 ? ` <span class="muted">(${g.membri.length} accessi)</span>` : ''}</span></label>`).join('')}
     ${rivs.length ? `<div class="small muted">Lo trova in «Documenti» del suo accesso. Se lo ricrei, il rapporto vecchio viene sostituito.</div>` : x.rapportoPubblicato ? '' : ''}
     ${x.rapportoPubblicato ? `<div class="small muted">Ultimo rapporto pubblicato il ${fmtD(x.rapportoPubblicato, { day: 'numeric', month: 'long' })}.</div>` : ''}`,
-  async fd => { const o = { prezzi: !!fd.get('prezzi') || !!fd.get('cons'), cons: !!fd.get('cons'), foto: !!fd.get('foto'), pubblica: fd.getAll('pubblica') }; setTimeout(() => creaRapportoPdf(kind, id, o), 80); }, { saveLabel: 'Crea il rapporto' });
+  async fd => { const o = { prezzi: !!fd.get('prezzi') || !!fd.get('cons'), cons: !!fd.get('cons'), foto: !!fd.get('foto'), cond: !!fd.get('cond'), pubblica: fd.getAll('pubblica') }; setTimeout(() => creaRapportoPdf(kind, id, o), 80); }, { saveLabel: 'Crea il rapporto' });
 }
 async function fotoJpeg(f) {
   const u = await store.fileUrl(f.path); if (!u) return null;
@@ -5234,7 +5235,9 @@ async function fotoJpeg(f) {
   const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.72));
   return { bytes: new Uint8Array(await out.arrayBuffer()), nome: f.nome };
 }
-async function creaRapportoPdf(kind, id, { prezzi = false, cons = false, foto = true, pubblica = [] } = {}) {
+/** Cliente privato (cliente finale in rubrica): nei rapporti si aggiungono i termini per i privati. */
+const privatoDi = x => { const c = (x.clienteId && S.clienti.find(k => k.id === x.clienteId)) || trovaCliente(x.cliente); return c?.tipo === 'finale'; };
+async function creaRapportoPdf(kind, id, { prezzi = false, cons = false, foto = true, cond = null, pubblica = [] } = {}) {
   const x = S[kind]?.find(r => r.id === id); if (!x) return;
   const L = kind === 'lavori';
   toast('Preparo il rapporto…');
@@ -5245,7 +5248,8 @@ async function creaRapportoPdf(kind, id, { prezzi = false, cons = false, foto = 
   const urg = !L && x.urgenza && x.urgenza !== 'normale' ? (URG.find(u => u[0] === x.urgenza) || [])[1] : '';
   const r = {
     tipo: L ? 'posa' : 'intervento', data: L ? x.data : x.dataProg, dataFine: L ? x.dataFine : '', stato: st,
-    cliente: { nome: x.cliente || '', telefono: x.telefono || '' }, riferimento: rifDi(x), cantiere: x.indirizzo || '', iva: x.iva ?? AZ().ivaPredefinita,
+    cliente: { nome: x.cliente || '', telefono: telTesto(x) }, riferimento: rifDi(x), cantiere: x.indirizzo || '', iva: x.iva ?? AZ().ivaPredefinita,
+    condizioni: (cond ?? privatoDi(x)) ? (AZ().condizioniPrivati || '') : '',
     posaDel: posa ? `Cantiere della posa del ${fmtD(posa.data, { day: 'numeric', month: 'long', year: 'numeric' })}${posa.installato ? ': ' + posa.installato : ''}` : '',
     richiesta: L ? (x.installato || '') : (x.descrizione || ''), dataRichiesta: L ? '' : x.data, urgenza: urg,
     righe: x.righe || [], materiali: (x.materiali || []).map(m => ({ ...m, unita: unitaMat(m.nome) })), note: x.note || '', notaPiede: x.notaPiede || '', sospesi: x.sospesi || [],

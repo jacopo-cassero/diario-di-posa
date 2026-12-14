@@ -487,6 +487,16 @@ export function creaRapporto({ r, azienda = AZIENDA_BASE, listino = LISTINO_BASE
 
   const altri = (r.allegati || []).filter(Boolean);
   if (altri.length) { sezione('ALTRI ALLEGATI'); testo(altri.map(a => '- ' + a).join('\n'), { size: 8.5 }); }
+  // termini e condizioni (solo per i clienti privati)
+  const cond = String(r.condizioni || '').replace(/\r/g, '').trim();
+  if (cond) {
+    sezione('TERMINI E CONDIZIONI');
+    for (const blocco of cond.split(/\n\s*\n/)) {
+      const [tit, ...corpo] = blocco.split('\n');
+      spazio(12); testo(tit, { size: 8.4, font: 'bold' }); y -= 1.4;
+      if (corpo.length) testo(corpo.join(' '), { size: 8, color: '#333333' });
+    }
+  }
   notaPiede(pdf, y + 4, r.notaPiede, nuovaPagina);
 
   // Piè di pagina
