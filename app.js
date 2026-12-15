@@ -3181,6 +3181,7 @@ async function creaLinkFirma(b) {
     const path = await store.caricaFisso(`link-firma/${f.kind}-${f.id}-${Date.now().toString(36)}.pdf`, new Blob([bytes], { type: 'application/pdf' }));
     const url = await store.urlLungo(path, 15 * 86400 + 3600);
     const t = await store.rpc('crea_link_firma', { tipo: f.tipo, rif_kind: f.kind, rif_id: f.id, titolo: f.titolo, cliente: f.cliente || '', pdf_path: path, pdf_url: url, pdf_hash: hash });
+    segnaInviatoLink(f);
     await boxLinkFirma(t);
     toast('Link pronto: mandalo al cliente');
   } catch (e) {
@@ -3188,6 +3189,13 @@ async function creaLinkFirma(b) {
     toast(/find the function|schema cache|does not exist/i.test(e.message || '') ? 'Il link di firma non è ancora attivo: serve lo script link_firma.sql' : e.userMsg || 'Non sono riuscito a creare il link: controlla la rete e riprova');
     if (b) { b.disabled = false; b.textContent = 'Link per la firma del cliente'; }
   }
+}
+/** Link creato = documento mandato al cliente: il preventivo passa a «Inviato», il consuntivo a «Da accettare». */
+const eConsuntivo = (tipo, x) => tipo === 'consuntivo' || (tipo === 'rapporto' && !!x?.consRap);
+function segnaInviatoLink(f) {
+  const x = recordFirma(f.kind, f.id); if (!x) return;
+  if (f.kind === 'preventivi' && (x.stato || 'bozza') === 'bozza') store.put('preventivi', x.id, { ...stripId(x), stato: 'inviato', dataInvio: x.dataInvio || TODAY });
+  else if (['lavori', 'interventi'].includes(f.kind) && eConsuntivo(f.tipo, x) && ['da_cons', 'inv'].includes(x.amm || 'da_cons')) store.put(f.kind, x.id, { ...stripId(x), amm: 'acc' });
 }
 /* Ritiro delle firme: per ogni documento firmato dal cliente creo il PDF firmato, lo salvo e lo attacco al suo documento. */
 let ritiroInCorso = false, ultimoRitiro = 0;
@@ -3209,7 +3217,17 @@ async function ritiraFirmeLink(forza = false) {
         const x = recordFirma(l.rif_kind, l.rif_id);
         if (x && l.rif_kind === 'preventivi') store.put('preventivi', x.id, { ...stripId(x), stato: 'accettato', firmato: file });
         else if (x && l.rif_kind === 'moduli') store.put('moduli', x.id, { ...stripId(x), stato: 'firmato', firmatoLink: file });
-        else if (x) store.put(l.rif_kind, x.id, { ...stripId(x), allegati: [...(x.allegati || []).filter(a => a.path !== path), file] });
+        else if (x) {
+          const d = { ...stripId(x), allegati: [...(x.allegati || []).filter(a => a.path !== path), file] };
+          // consuntivo (o rapporto usato come consuntivo) firmato = accettato: passa in «Da fatturare»
+          if (eConsuntivo(l.tipo, x)) {
+            const quando = new Date(l.firmato).toLocaleString('sv-SE', { timeZone: 'Europe/Rome' }).slice(0, 16).replace(' ', 'T');
+            d.esitoCons = { esito: 'accettato', chi: l.firma_nome, quando, via: 'link' };
+            d.consFirmaRiv = { path, firmatario: l.firma_nome, quando, via: 'link' };
+            if (['da_cons', 'inv', 'acc'].includes(x.amm || 'da_cons')) d.amm = 'cons';
+          }
+          store.put(l.rif_kind, x.id, d);
+        }
         const { error: e2 } = await store.tabella('link_firma').update({ ritirato: true, firmato_path: path }).eq('id', l.id);
         if (e2) throw e2;
         toast(`${l.firma_nome} ha firmato ${NOME_TIPO_FIRMA[l.tipo] || 'il documento'}: il PDF firmato è salvato`);
