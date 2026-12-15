@@ -5485,7 +5485,12 @@ const tapLavCons = x => `data-act="consTap" data-arg="${x._k}" data-id="${esc(x.
 const cardFatt = (x, k, imp) => `<div class="card tap" ${tapLavCons(x)}><div class="row between"><span class="t">${esc(x.cliente)}</span><span class="price">${eur(imp(x))}</span></div><div class="small muted">${fmtD(x._d)} · ${x._k === 'lavori' ? 'Posa' : 'Intervento'}${x._t ? ' · ' + esc(x._t) : ''}</div><div class="row">${selStato(x._k, x.id, k)}</div></div>`;
 /** La risposta del rivenditore al consuntivo (accettato o variazione di prezzo chiesta). */
 function esitoConsHtml(x) {
-  const e = x?.esitoCons; if (!e?.esito) return '';
+  const e = x?.esitoCons;
+  if (!e?.esito && x?.ammDaPrev && x.preventivoId) {   // cantiere fatto da un preventivo accettato: il prezzo era già accettato lì
+    const p = S.preventivi.find(q => q.id === x.preventivoId);
+    return `<div class="small"><span class="chip ok">${p?.firmato?.path ? 'Preventivo accettato e firmato' : 'Preventivo accettato'}</span>${p?.numero ? ' · n. ' + esc(p.numero) : ''}</div>`;
+  }
+  if (!e?.esito) return '';
   if (e.esito === 'accettato') return `<div class="small"><span class="chip ok">${x.consFirmaRiv?.path ? 'Accettato e firmato' : 'Accettato'}</span> da ${esc(e.chi || 'rivenditore')}${e.quando ? ' · ' + esc(quandoMod(e.quando)) : ''}${e.nota ? ` · <span class="muted">${esc(corto(e.nota, 120))}</span>` : ''}</div>${firmaRivHtml(x.consFirmaRiv)}`;
   return `<div class="notice small"><b>Variazione di prezzo chiesta da ${esc(e.chi || 'rivenditore')}</b>${e.quando ? ' · ' + esc(quandoMod(e.quando)) : ''}${e.nota ? `<div class="prewrap">${esc(e.nota)}</div>` : ''}<div class="muted">Correggi il prezzo nel consuntivo, rifai il PDF e rimettilo nella sua cartella: gli torna il tasto «Accetto».</div></div>`;
 }
