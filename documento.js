@@ -173,9 +173,11 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
       const h = Math.max(col1.reduce((a, r) => a + r.h, 0), col2.reduce((a, r) => a + r.h, 0));
       return { size, col1, col2, h };
     };
-    const disponibile = () => BOTTOM - FIRMA - (y + 9);
+    // lascio posto anche alla nota a piè di pagina, così resta tutto nella stessa pagina
+    const hNota = altezzaNotaPiede(pdf, doc.notaPiede, 7.8);
+    const disponibile = () => BOTTOM - FIRMA - (y + 9) - (hNota ? hNota + 3 : 0);
     y += 2;
-    let L2 = [7, 6.6, 6.2, 5.8, 5.4, 5].map(impagina).find(x => x.h <= disponibile());
+    let L2 = [7, 6.6, 6.2, 5.8, 5.5, 5.2].map(impagina).find(x => x.h <= disponibile());
     if (!L2) { y = nuovaPagina(); L2 = impagina(7); }
     pdf.line(X0, y, X1, y, { color: C.bordo, width: 0.2 });
     pdf.text(X0, y + 4.6, 'Termini e condizioni', { size: 8.5, font: 'bold' });
@@ -229,11 +231,16 @@ export function creaDocumento({ tipo = 'preventivo', doc, azienda = AZIENDA_BASE
 }
 
 /** Nota a piè di pagina: riquadro in fondo all'ultima pagina, sopra i dati dell'azienda (se non c'è spazio va su una pagina nuova). */
+function altezzaNotaPiede(pdf, testo, size = 8.8) {
+  const t = String(testo || '').replace(/\r/g, '').trim(); if (!t) return 0;
+  return 3.4 + pdf.wrap(t, LARG - 8, size).length * size * 1.35 / (72 / 25.4) + 1.2;
+}
 function notaPiede(pdf, y, testo, nuovaPagina) {
   const t = String(testo || '').replace(/\r/g, '').trim(); if (!t) return;
-  const size = 8.8, lh = size * 1.35 / (72 / 25.4), righe = pdf.wrap(t, LARG - 8, size);
-  const h = 3.4 + righe.length * lh + 1.2, top = BOTTOM + 4 - h;
-  if (y + 2 > top) nuovaPagina();
+  // se a grandezza piena non ci sta, la rimpicciolisco un po'; se non ci sta neanche così, va su una pagina nuova
+  let size = [8.8, 7.8].find(sz => y + 2 <= BOTTOM + 4 - altezzaNotaPiede(pdf, t, sz));
+  if (!size) { nuovaPagina(); size = 8.8; }
+  const h = altezzaNotaPiede(pdf, t, size), top = BOTTOM + 4 - h;
   pdf.rect(X0, top, LARG, h, { fill: '#FBF5EA', stroke: '#E9AB3C', width: 0.3 });
   pdf.paragraph(X0 + 4, top + 4.4, t, LARG - 8, { size, color: '#222222' });
 }
