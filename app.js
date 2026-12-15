@@ -6,7 +6,7 @@ import { POSIZIONI } from './moduli-posizioni.js';
 import { creaCalendario } from './calendario-ics.js';
 import { testoPdf, leggiListino, confronta } from './listino-import.js';
 import { createStore } from './store.js';
-import { pdfFirmatoLink, jpegDaDataUrl, quandoIt } from './firma-pdf.js';
+import { pdfFirmatoLink, jpegDaDataUrl, quandoIt, testoFattura } from './firma-pdf.js';
 
 /* ---------- utilità ---------- */
 const $ = s => document.querySelector(s);
@@ -3138,8 +3138,9 @@ const NOME_TIPO_FIRMA = { preventivo: 'il preventivo', rapporto: 'il rapporto', 
 const recordFirma = (kind, id) => (S[kind] || []).find(x => x.id === id);
 const urlLinkFirma = t => new URL('firma.html#' + t, location.href.split('#')[0]).href;
 async function ultimoLinkFirma(f) {
-  const { data, error } = await store.tabella('link_firma').select('id,creato,scade,annullato,firmato,firma_nome,ritirato,firmato_path,titolo')
-    .eq('rif_kind', f.kind).eq('rif_id', f.id).eq('tipo', f.tipo).order('creato', { ascending: false }).limit(1);
+  const q = cols => store.tabella('link_firma').select(cols).eq('rif_kind', f.kind).eq('rif_id', f.id).eq('tipo', f.tipo).order('creato', { ascending: false }).limit(1);
+  let { data, error } = await q('id,creato,scade,annullato,firmato,firma_nome,ritirato,firmato_path,titolo,chiedi_fattura,dati_fattura');
+  if (error && /column/i.test(error.message || '')) ({ data, error } = await q('id,creato,scade,annullato,firmato,firma_nome,ritirato,firmato_path,titolo'));   // script dei dati fattura non ancora lanciato
   if (error) throw error;
   return data?.[0] || null;
 }
@@ -3151,25 +3152,27 @@ async function boxLinkFirma(nuovo = '') {
   catch (e) { box.innerHTML = /relation|does not exist|schema cache/i.test(e.message || '') ? '<div class="small muted">Il link di firma per il cliente non è ancora attivo: serve lo script link_firma.sql.</div>' : ''; return; }
   const scaduto = l && !l.firmato && new Date(l.scade) < new Date(), attivo = l && !l.firmato && !l.annullato && !scaduto;
   const x = recordFirma(f.kind, f.id), tel = x ? telefoni(x) : [];
+  const spuntaFatt = `<label class="check small"><input type="checkbox" id="lfFatt" ${mancaFattura(f.kind, x) ? 'checked' : ''}> Chiedi anche i dati per la fattura <span class="muted">(spunta solo se non li hai già)</span></label>`;
   const msg = u => `Buongiorno, le invio ${NOME_TIPO_FIRMA[f.tipo]} da firmare: ${f.titolo}. Lo può leggere e firmare da qui (vale 15 giorni): ${u}`;
   let h = `<div class="fieldset"><span class="fs-t">Firma del cliente a distanza</span>`;
   if (l?.firmato) {
     h += `<div class="small"><span class="chip ok">Firmato</span> da <b>${esc(l.firma_nome)}</b> il ${esc(quandoIt(l.firmato))}.</div>
+      ${l.dati_fattura ? `<div class="small"><b>Dati per la fattura</b> (già nella rubrica): ${esc(testoFattura(l.dati_fattura).join(' · '))}</div>` : ''}
       ${l.ritirato && l.firmato_path ? `<button type="button" class="btn primary" data-act="linkFirmaCopia" data-arg="${esc(l.firmato_path)}">Invia la copia firmata (Mail, WhatsApp…)</button>` : '<div class="small muted">Sto salvando il PDF firmato…</div>'}
-      <button type="button" class="linkbtn small" data-act="linkFirmaCrea">Fai firmare di nuovo (crea un link nuovo)</button>`;
+      ${spuntaFatt}<button type="button" class="linkbtn small" data-act="linkFirmaCrea">Fai firmare di nuovo (crea un link nuovo)</button>`;
     if (!l.ritirato) setTimeout(() => ritiraFirmeLink(true).then(() => boxLinkFirma()), 0);
   } else if (attivo) {
-    h += `<div class="small"><span class="chip warn">In attesa della firma</span> Link creato il ${esc(fmtD(l.creato.slice(0, 10)))}, vale fino al ${esc(fmtD(new Date(l.scade).toISOString().slice(0, 10)))}.</div>`;
+    h += `<div class="small"><span class="chip warn">In attesa della firma</span>${l.chiedi_fattura ? ' (con i dati per la fattura)' : ''} Link creato il ${esc(fmtD(l.creato.slice(0, 10)))}, vale fino al ${esc(fmtD(new Date(l.scade).toISOString().slice(0, 10)))}.</div>`;
     if (nuovo) {
       const u = urlLinkFirma(nuovo);
       h += `<div class="small" style="word-break:break-all"><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></div>
         <div class="row">${tel.map(t => `<a class="btn sm" href="https://wa.me/${telWa(t.n)}?text=${encodeURIComponent(msg(u))}" target="_blank" rel="noopener">${svg('chat', 'i')} WhatsApp${t.chi ? ' ' + esc(t.chi.toLowerCase()) : ' ' + esc(t.n)}</a>`).join('')}
         <button type="button" class="btn sm" data-act="linkFirmaManda" data-arg="${esc(u)}">Invia in altro modo</button><button type="button" class="btn sm" data-act="linkFirmaCopiaLink" data-arg="${esc(u)}">Copia il link</button></div>`;
     } else h += '<div class="small muted">Il link si può vedere solo quando lo crei: se il cliente non lo trova più, crea un link nuovo (quello vecchio smette di funzionare).</div>';
-    h += `<div class="row"><button type="button" class="btn sm" data-act="linkFirmaCrea">Crea un link nuovo</button><button type="button" class="btn sm" data-act="linkFirmaAnnulla" data-id="${esc(l.id)}">Annulla il link</button></div>`;
+    h += `${spuntaFatt}<div class="row"><button type="button" class="btn sm" data-act="linkFirmaCrea">Crea un link nuovo</button><button type="button" class="btn sm" data-act="linkFirmaAnnulla" data-id="${esc(l.id)}">Annulla il link</button></div>`;
   } else {
     h += `<div class="small muted">${l?.annullato ? 'Il link di prima è annullato. ' : scaduto ? 'Il link di prima è scaduto. ' : ''}Mandi al cliente un link: lo apre dal telefono o dal computer, senza app e senza password, legge e firma. Il PDF firmato arriva qui da solo. Il link vale 15 giorni.</div>
-      <button type="button" class="btn primary" data-act="linkFirmaCrea">Link per la firma del cliente</button>`;
+      ${spuntaFatt}<button type="button" class="btn primary" data-act="linkFirmaCrea">Link per la firma del cliente</button>`;
   }
   box.innerHTML = h + '</div>';
 }
@@ -3180,7 +3183,8 @@ async function creaLinkFirma(b) {
     const bytes = pdfCorrente.bytes, hash = await sha256(bytes);
     const path = await store.caricaFisso(`link-firma/${f.kind}-${f.id}-${Date.now().toString(36)}.pdf`, new Blob([bytes], { type: 'application/pdf' }));
     const url = await store.urlLungo(path, 15 * 86400 + 3600);
-    const t = await store.rpc('crea_link_firma', { tipo: f.tipo, rif_kind: f.kind, rif_id: f.id, titolo: f.titolo, cliente: f.cliente || '', pdf_path: path, pdf_url: url, pdf_hash: hash });
+    const chiedi = !!$('#lfFatt')?.checked;
+    const t = await store.rpc('crea_link_firma', { tipo: f.tipo, rif_kind: f.kind, rif_id: f.id, titolo: f.titolo, cliente: f.cliente || '', pdf_path: path, pdf_url: url, pdf_hash: hash, ...(chiedi ? { chiedi_fattura: true } : {}) });
     segnaInviatoLink(f);
     await boxLinkFirma(t);
     toast('Link pronto: mandalo al cliente');
@@ -3189,6 +3193,29 @@ async function creaLinkFirma(b) {
     toast(/find the function|schema cache|does not exist/i.test(e.message || '') ? 'Il link di firma non è ancora attivo: serve lo script link_firma.sql' : e.userMsg || 'Non sono riuscito a creare il link: controlla la rete e riprova');
     if (b) { b.disabled = false; b.textContent = 'Link per la firma del cliente'; }
   }
+}
+/** Il cliente in rubrica del documento (per i dati della fattura). */
+function clienteDiFirma(kind, x) {
+  if (!x) return null;
+  const id = x.clienteId, nome = kind === 'preventivi' ? x.cliente?.nome : x.cliente;
+  return (id && S.clienti.find(c => c.id === id)) || trovaCliente(nome) || null;
+}
+/** Mancano i dati per la fattura? (codice fiscale / P. IVA o indirizzo) */
+function mancaFattura(kind, x) {
+  const c = clienteDiFirma(kind, x), pc = kind === 'preventivi' ? x?.cliente || {} : {};
+  if (c && c.tipo && c.tipo !== 'finale') return false;   // rivenditori e imprese: i dati li hai già
+  return !String(c?.piva || pc.piva || '').trim() || !String(c?.indirizzo || pc.indirizzo || '').trim();
+}
+/** Dati per la fattura scritti dal cliente sul link: vanno nella rubrica (e nel preventivo). */
+function salvaDatiFattura(l, x) {
+  const f = l.dati_fattura; if (!f) return;
+  const ind = [f.indirizzo, [f.cap, f.citta, f.provincia ? `(${f.provincia})` : ''].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const nuovi = { piva: f.codice, indirizzo: ind, ...(f.email ? { email: f.email } : {}), ...(f.sdi ? { sdi: f.sdi } : {}), fatturaDaLink: l.firmato.slice(0, 10) };
+  const c = clienteDiFirma(l.rif_kind, x);
+  let cid = c?.id;
+  if (c) store.put('clienti', c.id, { ...stripId(c), ...nuovi, ...(f.intestatario && f.intestatario.toLowerCase() !== String(c.nome || '').toLowerCase() ? { intestazioneFattura: f.intestatario } : {}) });
+  else cid = store.put('clienti', null, { nome: f.intestatario || l.firma_nome, tipo: 'finale', telefono: x?.telefono || '', ...nuovi });
+  return cid;
 }
 /** Link creato = documento mandato al cliente: il preventivo passa a «Inviato», il consuntivo a «Da accettare». */
 const eConsuntivo = (tipo, x) => tipo === 'consuntivo' || (tipo === 'rapporto' && !!x?.consRap);
@@ -3209,16 +3236,20 @@ async function ritiraFirmeLink(forza = false) {
     for (const l of data || []) {
       try {
         const orig = await bytesDi(l.pdf_path);
-        const out = await pdfFirmatoLink(orig, { titolo: l.titolo, firmatario: l.firma_nome, firmato: l.firmato, hash: l.pdf_hash, firmaJpeg: jpegDaDataUrl(l.firma_jpeg), azienda: AZ().ragioneSociale });
+        const out = await pdfFirmatoLink(orig, { titolo: l.titolo, firmatario: l.firma_nome, firmato: l.firmato, hash: l.pdf_hash, firmaJpeg: jpegDaDataUrl(l.firma_jpeg), azienda: AZ().ragioneSociale, fattura: l.dati_fattura });
         const nome = `${String(l.titolo || 'Documento').replace(/[\\/:*?"<>|]+/g, '-')} - firmato.pdf`;
         const path = await store.caricaFisso(`firmati/${l.id}.pdf`, new Blob([out], { type: 'application/pdf' }));
         const giorno = new Date(l.firmato).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
         const file = { nome, path, tipo: 'application/pdf', data: giorno, firmatario: l.firma_nome, via: 'link' };
-        const x = recordFirma(l.rif_kind, l.rif_id);
-        if (x && l.rif_kind === 'preventivi') store.put('preventivi', x.id, { ...stripId(x), stato: 'accettato', firmato: file });
+        let x = recordFirma(l.rif_kind, l.rif_id);
+        const cidFatt = l.dati_fattura ? salvaDatiFattura(l, x) : null;
+        x = recordFirma(l.rif_kind, l.rif_id);
+        const f = l.dati_fattura, conCli = cidFatt && x && !x.clienteId ? { clienteId: cidFatt } : {};
+        if (x && l.rif_kind === 'preventivi') store.put('preventivi', x.id, { ...stripId(x), ...conCli, stato: 'accettato', firmato: file,
+          ...(f ? { cliente: { ...(x.cliente || {}), piva: f.codice, indirizzo: [f.indirizzo, [f.cap, f.citta, f.provincia ? `(${f.provincia})` : ''].filter(Boolean).join(' ')].filter(Boolean).join(', '), ...(f.email ? { email: f.email } : {}) } } : {}) });
         else if (x && l.rif_kind === 'moduli') store.put('moduli', x.id, { ...stripId(x), stato: 'firmato', firmatoLink: file });
         else if (x) {
-          const d = { ...stripId(x), allegati: [...(x.allegati || []).filter(a => a.path !== path), file] };
+          const d = { ...stripId(x), ...conCli, allegati: [...(x.allegati || []).filter(a => a.path !== path), file] };
           // consuntivo (o rapporto usato come consuntivo) firmato = accettato: passa in «Da fatturare»
           if (eConsuntivo(l.tipo, x)) {
             const quando = new Date(l.firmato).toLocaleString('sv-SE', { timeZone: 'Europe/Rome' }).slice(0, 16).replace(' ', 'T');
@@ -3230,7 +3261,7 @@ async function ritiraFirmeLink(forza = false) {
         }
         const { error: e2 } = await store.tabella('link_firma').update({ ritirato: true, firmato_path: path }).eq('id', l.id);
         if (e2) throw e2;
-        toast(`${l.firma_nome} ha firmato ${NOME_TIPO_FIRMA[l.tipo] || 'il documento'}: il PDF firmato è salvato`);
+        toast(`${l.firma_nome} ha firmato ${NOME_TIPO_FIRMA[l.tipo] || 'il documento'}: il PDF firmato è salvato${l.dati_fattura ? ' e i dati per la fattura sono nella rubrica' : ''}`);
       } catch (e) { console.warn('ritiro firma', e); }
     }
   } finally { ritiroInCorso = false; }
@@ -5045,6 +5076,7 @@ function sheetCliente(c, soloDati = false) {
       <div class="g2">${F('Referente', inp('kRef', c.referente, 'text', 'placeholder="Persona di riferimento"'))}${F('Telefono', inp('kTel', c.telefono, 'tel'))}</div>
       <div class="g2">${F('Email', inp('kEmail', c.email, 'email'))}${F('P. IVA / Codice fiscale', inp('kPiva', c.piva))}</div>
       ${F('Indirizzo', inp('kInd', c.indirizzo, 'text', 'placeholder="Sede o abitazione"'))}
+      ${c.intestazioneFattura || c.fatturaDaLink ? `<div class="small muted">${c.intestazioneFattura ? `Fattura intestata a <b>${esc(c.intestazioneFattura)}</b>. ` : ''}${c.fatturaDaLink ? `Dati per la fattura scritti dal cliente sul link di firma il ${fmtD(c.fatturaDaLink)}.` : ''}</div>` : ''}
       <div class="g2">${F('Codice SDI o PEC', inp('kSdi', c.sdi, 'text', 'placeholder="Per la fattura elettronica"'))}${F('IVA nei preventivi', sel('kIva', [['', `Predefinita (${ivaOf(az.ivaPredefinita)[1]})`], ...IVA.map(i => [i[0], i[1]])], c.iva || ''))}</div>
       ${F('Note', `<textarea id="f_kNote" name="kNote" placeholder="Es. paga a 30 giorni, chiavi dal portinaio…">${esc(c.note || '')}</textarea>`)}
     </div>`,
