@@ -4173,8 +4173,9 @@ function sheetLav(l, prefill) {
     ${l.preventivoId && isNew ? `<div class="notice small">Dal preventivo accettato: scegli la data e salva.</div>` : ''}
     ${campoCliente('cliente', 'Cliente', l.cliente, 'placeholder="Nome o impresa"')}
     <div id="sedeBox">${campoSede(l)}</div>
-    ${F('Riferimento', inp('riferimento', l.riferimento ?? l.clienteFinale, 'text', 'placeholder="Es. Sig. Rossi (cliente finale), referente in cantiere" list="riflist"'))}
     <div class="cliline small" id="cliInfo"></div>
+    <div id="cantBox" class="stack" data-self="${esc(l.id || '')}"></div>
+    ${F('Riferimento', inp('riferimento', l.riferimento ?? l.clienteFinale, 'text', 'placeholder="Es. Sig. Rossi (cliente finale), referente in cantiere" list="riflist"'))}
     <div class="g2">${F('Dal giorno', inp('data', l.data, 'date', 'required'))}${F('Al giorno', inp('dataFine', l.dataFine, 'date'))}</div>
     ${campoOrario(l, 'lav')}
     <div class="row between small"><span class="muted" id="giorniInfo"></span><label class="check small"><input type="checkbox" name="forse" id="f_forse" ${l.forse ? 'checked' : ''}> Data forse (non ancora sicura)</label><label class="check small" id="wrapFeriali" hidden><input type="checkbox" id="f_soloFeriali" name="soloFeriali" ${l.soloFeriali !== false ? 'checked' : ''}> Salta i giorni non lavorativi</label></div>
@@ -4280,9 +4281,9 @@ function sheetInt(i, day, prefill) {
     ${modRivHtml(i, 'interventi')}${isNew ? '' : dalRivHtml('interventi', i)}${isNew || !GESTORE() ? '' : diarioHtml('interventi', i)}
     ${campoCliente('cliente', 'Cliente', i.cliente)}
     <div id="sedeBox">${campoSede(i)}</div>
-    ${F('Riferimento', inp('riferimento', i.riferimento, 'text', 'placeholder="Es. Sig. Rossi (cliente finale), referente in cantiere" list="riflist"'))}
     <div class="cliline small" id="cliInfo"></div>
-    <div id="cantBox" class="stack" data-scelto="${esc(i.cantiereId || '')}"></div><input type="hidden" id="f_cantiereId" name="cantiereId" value="${esc(i.cantiereId || '')}">
+    <div id="cantBox" class="stack" data-self="${esc(i.id || '')}"></div><input type="hidden" id="f_cantiereId" name="cantiereId" value="${esc(i.cantiereId || '')}">
+    ${F('Riferimento', inp('riferimento', i.riferimento, 'text', 'placeholder="Es. Sig. Rossi (cliente finale), referente in cantiere" list="riflist"'))}
     ${campiTel(i, '', 'Telefono')}
     ${F('Indirizzo', inp('indirizzo', i.indirizzo))}
     ${campoSquadra(i)}
@@ -5122,26 +5123,34 @@ function aggiornaCliInfo() {
   aggiornaCantieri();
   filtraPrevColl();
 }
-/** Intervento: le pose già fatte per questo cliente, da scegliere per riprendere indirizzo, telefono e riferimento. */
-function aggiornaCantieri(tutti) {
+/** Pose e interventi: menu a tendina con i cantieri dove sei già stato per questo cliente; scegliendone uno si riempiono i dati. */
+function cantieriFatti(nome, self = '') {
+  const c = trovaCliente(nome);
+  const suo = x => (c && x.clienteId === c.id) || normNome(x.cliente) === normNome(nome);
+  const tutti = [...S.lavori.map(x => ['lavori', x, x.data]), ...S.interventi.map(x => ['interventi', x, x.dataProg || x.data])]
+    .filter(([, x, d]) => d && d <= TODAY && x.id !== self && !x.esempio && x.stato !== 'annullato' && suo(x) && (x.indirizzo || rifDi(x)))
+    .sort((a, b) => String(b[2]).localeCompare(a[2]));
+  // una riga per cantiere: stesso indirizzo e riferimento contano una volta, con la visita più recente
+  const visti = new Set();
+  return tutti.filter(([, x]) => { const k = normNome(x.indirizzo) + '|' + normNome(rifDi(x)); if (visti.has(k)) return false; visti.add(k); return true; });
+}
+function aggiornaCantieri() {
   const box = $('#cantBox'), el = $('#f_cliente'); if (!box || !el) return;
-  const nome = el.value.trim(), c = trovaCliente(nome);
-  if (!nome) { box.innerHTML = ''; box._html = ''; return; }
-  const suoi = S.lavori.filter(l => l.data && l.data <= TODAY && ((c && l.clienteId === c.id) || normNome(l.cliente) === normNome(nome)))
-    .sort((a, b) => String(b.data).localeCompare(a.data));
-  // una riga per cantiere: stesso indirizzo e riferimento contano una volta, con la posa più recente
-  const visti = new Set(), unici = suoi.filter(l => { const k = normNome(l.indirizzo) + '|' + normNome(rifDi(l)); if (visti.has(k)) return false; visti.add(k); return true; });
-  const anno = piuGiorni(TODAY, -365), recenti = unici.filter(l => l.data >= anno);
-  const L = tutti || box.dataset.tutti ? unici : recenti;
-  if (tutti) box.dataset.tutti = '1';
-  if (!unici.length) { box.innerHTML = ''; box._html = ''; return; }
-  const scelto = $('#f_cantiereId')?.value || '';
-  const html = `<details class="cantdet" ${box.dataset.aperto ? 'open' : ''}><summary>Cantieri già fatti con questo cliente <span class="chip">${unici.length}</span></summary>
-    <div class="small muted">${L.length ? 'Tocca quello giusto per riprendere indirizzo, telefono e riferimento.' : 'Nessun cantiere nell\'ultimo anno.'}</div>
-    <div class="cantlist">${L.slice(0, 12).map(l => `<button type="button" class="cantpick" data-act="usaCantiere" data-id="${esc(l.id)}" aria-pressed="${l.id === scelto}"><b>${esc(l.indirizzo || 'Indirizzo non segnato')}</b><span class="small muted">${fmtD(l.data, { day: 'numeric', month: 'short', year: 'numeric' })}${rifDi(l) ? ' · Rif. ' + esc(rifDi(l)) : ''}${l.installato ? ' · ' + esc(l.installato) : ''}</span></button>`).join('')}</div>
-    ${!tutti && !box.dataset.tutti && unici.length > recenti.length ? `<button type="button" class="linkbtn small" data-act="cantTutti">Mostra anche i cantieri più vecchi (${unici.length - recenti.length})</button>` : ''}</details>`;
-  // non ridisegno se non cambia nulla: altrimenti il tocco su un cantiere andrebbe perso
+  const nome = el.value.trim();
+  const L = nome ? cantieriFatti(nome, box.dataset.self || '') : [];
+  const html = !L.length ? '' : F('Cantiere dove sei già stato', `<select id="f_cantPick"><option value="">Scegli un cantiere già fatto (${L.length})…</option>${L.map(([k, x, d]) =>
+    `<option value="${k}:${esc(x.id)}">${esc([rifDi(x), x.indirizzo].filter(Boolean).join(' · '))} — ${esc(fmtD(d))}</option>`).join('')}</select>`) + '<div class="small muted" style="margin-top:-6px">Scegliendolo riempio riferimento, indirizzo e telefoni: poi controlli e scrivi cosa c\'è da fare.</div>';
+  // non ridisegno se non cambia nulla: altrimenti la scelta andrebbe persa
   if (box._html !== html) { box.innerHTML = html; box._html = html; }
+}
+function usaCantiere(val) {
+  const [k, id] = String(val || '').split(':'); const x = (S[k] || []).find(r => r.id === id); if (!x) return;
+  const metti = (f, v) => { const e = $('#' + f); if (e) e.value = v || ''; };
+  metti('f_riferimento', rifDi(x)); metti('f_indirizzo', x.indirizzo);
+  ['telefono', 'telefonoChi', 'telefono2', 'telefono2Chi'].forEach(c => metti('f_' + c, x[c]));
+  const sede = $('#f_sede'); if (sede && x.sede && [...sede.options].some(o => o.value === x.sede)) sede.value = x.sede;
+  const cid = $('#f_cantiereId'); if (cid) cid.value = k === 'lavori' ? x.id : (x.cantiereId || '');
+  toast('Dati del cantiere inseriti: controlla e scrivi cosa c\'è da fare');
 }
 /** Quando scrivi il nome di un cliente in rubrica, completa i campi vuoti del modulo. */
 function compilaDaRubrica(nome) {
@@ -5867,17 +5876,6 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'prezziMat': sheetPrezziMat(); break;
-    case 'usaCantiere': {
-      const l = S.lavori.find(x => x.id === id); if (!l) break;
-      const metti = (k, v) => { const e = $('#' + k); if (e && v) e.value = v; };
-      metti('f_indirizzo', l.indirizzo); metti('f_telefono', l.telefono); metti('f_riferimento', rifDi(l));
-      $('#f_cantiereId').value = l.id;
-      document.querySelectorAll('#cantBox .cantpick').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.id === l.id)));
-      toast('Dati del cantiere inseriti: scrivi cosa c\'è da fare');
-      $('#f_descrizione')?.focus({ preventScroll: true });
-      break;
-    }
-    case 'cantTutti': { const bx = $('#cantBox'); if (bx) bx.dataset.aperto = '1'; aggiornaCantieri(true); break; }
     case 'matProd': UI.matProd = arg; render(); break;
     case 'addrow': $('#matrows').insertAdjacentHTML('beforeend', matRow({}, arg === 'buy')); break;
     case 'rmrow': { const rows = $('#matrows'); if (rows.children.length > 1) b.parentElement.remove(); else b.parentElement.querySelectorAll('input').forEach(i => i.value = ''); break; }
@@ -6080,6 +6078,7 @@ document.addEventListener('change', e => {
   if (t.id === 'addVoce') { const v = t.value; t.value = ''; aggiungiVoce(v); return; }
   if (t.id === 'f_urgApp') { t.dataset.touched = '1'; aggiornaTotali(); }
   if (t.id === 'f_ctipo') condDaTipo();
+  if (t.id === 'f_cantPick' && t.value) usaCantiere(t.value);
   if (t.id === 'f_condTipo') t.dataset.touched = '1';
   if (t.name === 'rm' && t.closest('#righe')) { chiamataMinimi(); aggiornaTotali(); }
   if (t.id === 'f_urgenza') { const u = $('#f_urgApp'); if (u && !u.dataset.touched) { u.checked = t.value !== 'normale'; aggiornaTotali(); } }
