@@ -4668,7 +4668,7 @@ function sheetPrev(p) {
     <div class="fieldset"><span class="fs-t">Cliente</span>
       ${campoCliente('cnome', 'Nome o ragione sociale', c.nome)}
       ${F('Riferimento', inp('riferimento', p.riferimento, 'text', 'placeholder="Es. Sig. Rossi (cliente finale)" list="riflist"'))}
-      <div class="g2">${F('Tipo di cliente', sel('ctipo', [['finale', 'Cliente finale'], ['rivenditore', 'Rivenditore'], ['impresa', 'Impresa edile']], c.tipo || 'finale'))}</div>
+      <div class="g2">${F('Tipo di cliente', sel('ctipo', [['finale', 'Cliente finale'], ['rivenditore', 'Rivenditore'], ['impresa', 'Impresa edile']], c.tipo || 'finale'))}${F('Termini e condizioni', sel('condTipo', [['priv', 'Per i privati'], ['riv', 'Per rivenditori e imprese'], ['no', 'Nessuno']], p.condizioni === false ? 'no' : tipoCondizioni(p)))}</div>
       <div class="cliline small" id="cliInfo"></div>
       ${F('Indirizzo', inp('cindirizzo', c.indirizzo))}
       <div class="g2">${F('P. IVA / Codice fiscale', inp('cpiva', c.piva))}${F('Telefono', inp('ctel', c.telefono, 'tel'))}</div>
@@ -4680,7 +4680,6 @@ function sheetPrev(p) {
     ${righeBox(separaKm(p.righe).altre, 'prev', { urgenza: !!p.urgenza, iva: p.iva })}
     ${F('Note per il cliente', `<textarea id="f_note" name="note" placeholder="Es. Materiale di consumo compreso">${esc(p.note || '')}</textarea>`)}
     ${F('Note a piè di pagina', `<textarea id="f_notaPiede" name="notaPiede" rows="2" placeholder="Escono in fondo al PDF, sopra i dati dell'azienda">${esc(p.notaPiede ?? (p.id ? '' : (AZ().notaPiedePrev || '')))}</textarea>`)}
-    ${F('Termini e condizioni nel PDF', sel('condTipo', [['', 'In automatico dal tipo di cliente'], ['riv', 'Per rivenditori e imprese'], ['priv', 'Per clienti privati'], ['no', 'Nessuno']], p.condizioni === false ? 'no' : (p.condTipo || '')))}
     ${String(AZ().condizioniPrivati || '').trim() ? '' : '<div class="small muted">I termini per i privati non sono ancora caricati: finché non li carichi (pagina Listino) i privati hanno quelli dei rivenditori.</div>'}
     <div class="fieldset firmatobox" id="firmatoBox">${firmatoHtml()}</div>
     ${p.richiestaRiv ? fotoRichHtml(p.richiestaDi || ACC_PREV.L.find(r => r.id === p.richiestaRiv)?.rivenditore, p.richiestaRiv) : ''}
@@ -4795,7 +4794,7 @@ function compilaCliente(nome) {
   if (!prec) return;
   const c = prec.cliente;
   for (const [id, v] of [['f_cindirizzo', c.indirizzo], ['f_cpiva', c.piva], ['f_ctel', c.telefono], ['f_cemail', c.email]]) { const el = $('#' + id); if (el && !el.value && v) el.value = v; }
-  const t = $('#f_ctipo'); if (t && c.tipo) t.value = c.tipo;
+  const t = $('#f_ctipo'); if (t && c.tipo) { t.value = c.tipo; condDaTipo(); }
 }
 
 /* ---------- clienti (CRM) ---------- */
@@ -5118,7 +5117,7 @@ function compilaDaRubrica(nome) {
   const metti = (id, v) => { const el = $('#' + id); if (el && !el.value && v) el.value = v; };
   // preventivo
   metti('f_cindirizzo', c.indirizzo); metti('f_cpiva', c.piva); metti('f_ctel', c.telefono); metti('f_cemail', c.email);
-  const t = $('#f_ctipo'); if (t && c.tipo) t.value = c.tipo;
+  const t = $('#f_ctipo'); if (t && c.tipo) { t.value = c.tipo; condDaTipo(); }
   const iva = $('#f_iva'); if (iva && c.iva && $('#righeBox')?.dataset.kind === 'prev') { iva.value = c.iva; aggiornaTotali(); }
   // intervento e posa
   metti('f_telefono', c.telefono);
@@ -5335,10 +5334,15 @@ async function pubblicaRapporto(kind, x, bytes, rivIds, r, comeCons = false) {
 /* ---------- PDF ---------- */
 let pdfCorrente = null;
 /** Crea il PDF di un preventivo o di un consuntivo: i byte, il nome del file e il documento completato con i dati del cliente. */
+/** Cambiando il tipo di cliente nel preventivo, i termini seguono (privati / rivenditori), se non li hai scelti tu. */
+function condDaTipo() {
+  const t = $('#f_ctipo'), c = $('#f_condTipo'); if (!t || !c || c.dataset.touched || c.value === 'no') return;
+  c.value = t.value === 'finale' ? 'priv' : 'riv';
+}
 /** Termini e condizioni per un preventivo: privati (cliente finale) o rivenditori e imprese. Scelta a mano o in automatico dalla rubrica. */
 function tipoCondizioni(doc) {
   if (['riv', 'priv'].includes(doc.condTipo)) return doc.condTipo;
-  const t = trovaCliente(doc.cliente?.nome)?.tipo || doc.cliente?.tipo || '';
+  const t = doc.cliente?.tipo || trovaCliente(doc.cliente?.nome)?.tipo || '';
   return t === 'finale' ? 'priv' : 'riv';
 }
 const condizioniPer = doc => { const az = AZ(); return tipoCondizioni(doc) === 'priv' && String(az.condizioniPrivati || '').trim() ? az.condizioniPrivati : az.condizioni; };
@@ -6043,6 +6047,8 @@ document.addEventListener('change', e => {
   if (t.id === 'f_categoria') { const bb = $('#buyBox'); if (bb) bb.hidden = t.value !== 'materiale'; const cb = $('#carBox'); if (cb) { cb.hidden = !['carburante', 'furgone'].includes(t.value); $('#litriWrap').hidden = t.value !== 'carburante'; $('#tagWrap').hidden = t.value !== 'furgone'; } }
   if (t.id === 'addVoce') { const v = t.value; t.value = ''; aggiungiVoce(v); return; }
   if (t.id === 'f_urgApp') { t.dataset.touched = '1'; aggiornaTotali(); }
+  if (t.id === 'f_ctipo') condDaTipo();
+  if (t.id === 'f_condTipo') t.dataset.touched = '1';
   if (t.name === 'rm' && t.closest('#righe')) { chiamataMinimi(); aggiornaTotali(); }
   if (t.id === 'f_urgenza') { const u = $('#f_urgApp'); if (u && !u.dataset.touched) { u.checked = t.value !== 'normale'; aggiornaTotali(); } }
   if (t.id === 'f_cnome') compilaCliente(t.value);
