@@ -2109,7 +2109,7 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'rivAllFoto': case 'rivAllFile': {
-      const l = (RIV.lavori || []).find(x => x.id === id && x.kind === b.dataset.kind); if (!l) break;
+      const l = trovaLavRiv(id, b.dataset.kind); if (!l) break;   // anche negli interventi da programmare
       const { foto, altri } = allegatiInst(l), i = +arg || 0;
       if (a === 'rivAllFoto') apriFoto(foto.map(f => ({ path: f.path, nome: f.nome })), i);
       else if (altri[i]) guardaFile(altri[i].path, altri[i].nome);
@@ -5150,7 +5150,24 @@ function usaCantiere(val) {
   ['telefono', 'telefonoChi', 'telefono2', 'telefono2Chi'].forEach(c => metti('f_' + c, x[c]));
   const sede = $('#f_sede'); if (sede && x.sede && [...sede.options].some(o => o.value === x.sede)) sede.value = x.sede;
   const cid = $('#f_cantiereId'); if (cid) cid.value = k === 'lavori' ? x.id : (x.cantiereId || '');
+  mostraFileCantiere(x);
   toast('Dati del cantiere inseriti: controlla e scrivi cosa c\'è da fare');
+}
+/** Foto e documenti di tutte le volte che sei stato in quel cantiere (stesso indirizzo e riferimento), da guardare subito. */
+let fileCantPrec = [];
+function mostraFileCantiere(x) {
+  const k = normNome(x.indirizzo) + '|' + normNome(rifDi(x)), visti = new Set();
+  const visite = [...S.lavori, ...S.interventi].filter(v => normNome(v.indirizzo) + '|' + normNome(rifDi(v)) === k && ((x.clienteId && v.clienteId === x.clienteId) || normNome(v.cliente) === normNome(x.cliente)));
+  fileCantPrec = visite.flatMap(v => (v.allegati || []).filter(f => f?.path && !visti.has(f.path) && visti.add(f.path)).map(f => ({ ...f, quando: v.dataProg || v.data })));
+  const foto = fileCantPrec.filter(eImmagine), doc = fileCantPrec.filter(f => !eImmagine(f));
+  let box = $('#cantFile'); if (!box) { $('#cantBox')?.insertAdjacentHTML('beforeend', '<div id="cantFile"></div>'); box = $('#cantFile'); }
+  if (!box) return;
+  box.innerHTML = !fileCantPrec.length ? '<div class="small muted">In questo cantiere non ci sono foto o documenti salvati.</div>'
+    : `<details class="cantdet" open><summary>Foto e documenti di questo cantiere <span class="chip">${fileCantPrec.length}</span></summary>
+      ${foto.length ? `<div class="thumbs">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="cantFoto" data-arg="${i}" aria-label="Apri la foto"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
+      ${doc.length ? `<div class="files">${doc.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="cantDoc" data-arg="${i}">${esc(f.nome || 'Documento')}</button><span class="small muted">${esc(fmtD(f.quando || ''))}</span></div>`).join('')}</div>` : ''}
+    </details>`;
+  hydrateFiles(box);
 }
 /** Quando scrivi il nome di un cliente in rubrica, completa i campi vuoti del modulo. */
 function compilaDaRubrica(nome) {
@@ -5876,6 +5893,8 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'prezziMat': sheetPrezziMat(); break;
+    case 'cantFoto': { const foto = fileCantPrec.filter(eImmagine); apriFoto(foto.map(f => ({ path: f.path, nome: f.nome })), +arg || 0); break; }
+    case 'cantDoc': { const d = fileCantPrec.filter(f => !eImmagine(f))[+arg || 0]; if (d) guardaFile(d.path, d.nome); break; }
     case 'matProd': UI.matProd = arg; render(); break;
     case 'addrow': $('#matrows').insertAdjacentHTML('beforeend', matRow({}, arg === 'buy')); break;
     case 'rmrow': { const rows = $('#matrows'); if (rows.children.length > 1) b.parentElement.remove(); else b.parentElement.querySelectorAll('input').forEach(i => i.value = ''); break; }
