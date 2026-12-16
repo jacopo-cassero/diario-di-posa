@@ -744,3 +744,11 @@ details.tend .fieldset{margin:0}
 .thumbwrap{position:relative}
 .thumbwrap .x{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:14px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:28px;padding:0}
 .thumbbtn{border:0;padding:0;background:none;display:block;width:100%}
+
+/* cartelle dei cantieri */
+details.cantf>summary .tend-t{display:flex;align-items:center;gap:6px;min-width:0}
+details.cantf>summary .tend-t .i{flex:none}
+.cantvoce{border-left:3px solid var(--ok,#3a8f5c);padding:6px 0 6px 10px;display:flex;flex-direction:column;gap:6px}
+.cantvoce.futuro{border-left-color:var(--line)}
+.cantvoce+.cantvoce{border-top:1px dashed var(--line);padding-top:10px}
+.cantvoce .thumbs img{width:72px;height:72px;object-fit:cover;border-radius:8px}

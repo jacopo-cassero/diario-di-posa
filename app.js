@@ -510,7 +510,7 @@ function tendineRiv(l) {
     + (mats.length ? tend('rmat', 'Materiale', mats.length, `<div class="small">${mats.map(m => esc(m.nome) + (n2(m.qta) ? ' ' + esc(num(n2(m.qta))) : '')).join(' · ')}</div>`) : '')
     + (note.length ? tend('rnote', 'Note e cose da completare', note.length, note.join(''), true) : '');
 }
-const trovaLavRiv = (id, kind) => [...(RIV.lavori || []), ...(RIV.daProg || [])].find(x => x.id === id && x.kind === kind);
+const trovaLavRiv = (id, kind) => [...(RIV.lavori || []), ...(RIV.daProg || []), ...(RIV.vecchi || [])].find(x => x.id === id && x.kind === kind);
 /** Chi può correggere: gli interventi sempre (anche fatti o da programmare), le pose solo finché sono da fare. */
 const puoModRiv = l => RIV.lavModOk !== false && !soloGuarda() && l.stato !== 'annullato' && (l.kind === 'interventi' || lavDaFare(l));
 function sheetLavRiv(l, modifica = false) {
@@ -1206,11 +1206,59 @@ function rRivDocumenti() {
     <div class="meta">${chipScad(x, true)}<span class="small muted">${esc(x.nomeFile || '')}${x.peso ? ' · ' + pesoFile(x.peso) : ''}</span></div>${x.note ? `<div class="small">${esc(x.note)}</div>` : ''}</button>`).join('')
     || `<div class="empty small">Nessun documento disponibile per ora.</div>`}</div>`;
 }
+/** Cantieri del rivenditore: le stesse cartelle che vedo io (cliente finale · indirizzo), con la posa e gli interventi. */
+async function caricaCantRivVecchi() {
+  if (RIV.vecchiCarico) return; RIV.vecchiCarico = 'in';
+  const out = [];
+  for (const [da, a] of [[-1201, -401], [-2002, -1202]]) { try { out.push(...(await store.rpc('lavori_rivenditore', { da: piuGiorni(TODAY, da), a: piuGiorni(TODAY, a) }) || [])); } catch {} }
+  RIV.vecchi = out; RIV.vecchiCarico = true; if (UI.rivTab === 'cant') render();
+}
+function voceCantRiv(l, n) {
+  const pos = l.kind === 'lavori';
+  const quando = !l.data ? 'da programmare' : l.dataFine && l.dataFine > l.data ? `dal ${fmtD(l.data, { day: 'numeric', month: 'short' })} al ${fmtD(l.dataFine, { day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(l.data, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const st = l.fatto ? ['ok', pos ? 'Eseguita' : 'Completato'] : !l.data ? ['warn', 'Da programmare'] : l.data > TODAY ? ['in', 'In programma'] : ['warn', 'In corso'];
+  const { foto, altri } = allegatiInst(l), rif = `data-id="${esc(l.id)}" data-kind="${esc(l.kind)}"`;
+  const voci = (l.voci || []).filter(v => v && v.descr), mats = (l.materiali || []).filter(m => m && m.nome);
+  return `<div class="cantvoce ${!l.data || l.data > TODAY ? 'futuro' : ''}">
+    <div class="row between"><span><b>${pos ? (l.forse ? 'Posa (in forse)' : 'Posa') : 'Intervento ' + n}</b> <span class="small muted">· ${esc(quando)}</span></span><span class="chip ${st[0]}">${st[1]}</span></div>
+    ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}
+    ${voci.length ? `<ul class="oggivoci small">${voci.map(v => `<li><span>${esc(v.descr)}</span>${n2(v.qta) ? `<b class="num">${num(v.qta, n2(v.qta) % 1 ? 2 : 0)}${v.unita && v.unita !== 'pz' ? ' ' + esc(v.unita) : ''}</b>` : ''}</li>`).join('')}</ul>` : ''}
+    ${mats.length ? `<div class="small muted">Materiale: ${mats.map(m => esc(m.nome) + (n2(m.qta) ? ' ' + esc(num(n2(m.qta))) : '')).join(' · ')}</div>` : ''}
+    ${(l.sospesi || []).length ? `<div class="sospcard small"><b>Da completare</b><ul>${l.sospesi.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
+    ${l.note ? `<div class="small muted prewrap">${esc(l.note)}</div>` : ''}
+    ${foto.length ? `<div class="thumbs">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="rivAllFoto" ${rif} data-arg="${i}" aria-label="Apri la foto ${i + 1}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
+    ${altri.length ? `<div class="files">${altri.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="rivAllFile" ${rif} data-arg="${i}">${esc(f.nome || 'Documento')}</button></div>`).join('')}</div>` : ''}
+    <div class="row"><button type="button" class="btn sm" data-act="rivLav" data-id="${esc(l.id)}" data-arg="${esc(l.kind)}">Apri la scheda</button></div>
+  </div>`;
+}
+function rRivCantieri() {
+  if (!RIV.carico) { caricaRiv(); return `<div class="empty">Caricamento dei cantieri…</div>`; }
+  caricaCantRivVecchi();
+  const visti = new Set();
+  const L = [...(RIV.lavori || []), ...(RIV.daProg || []), ...(RIV.vecchi || [])].filter(l => l && !visti.has(l.kind + l.id) && visti.add(l.kind + l.id)).map(x => ({ kind: x.kind, x }));
+  // nelle prenotazioni gli interventi hanno la data in «data»: raggruppaCantieri la legge da dataProg
+  const G = raggruppaCantieri(L.map(it => it.kind === 'interventi' ? { ...it, x: { ...it.x, dataProg: it.x.data || '' } } : it));
+  UI.cantAperti ||= new Set();
+  const cartella = g => {
+    let nInt = 0;
+    const pose = g.items.filter(it => it.kind === 'lavori').length, ints = g.items.length - pose;
+    return `<details class="tend cantf" data-cant="${esc(g.key)}" data-q="${esc(normNome([g.rif, g.indirizzo].join(' ')))}" ${UI.cantAperti.has(g.key) ? 'open' : ''}><summary><span class="tend-t">${svg('folder', 'i')} ${esc([g.rif, g.indirizzo].filter(Boolean).join(' · ') || 'Senza indirizzo')}</span>${g.prossimo ? `<span class="chip in">${fmtD(g.prossimo, { day: 'numeric', month: 'short' })}</span>` : g.daProg ? '<span class="chip warn">da programmare</span>' : `<span class="chip">${g.items.length}</span>`}</summary>
+      <div class="stack tend-c">
+        <div class="small muted">${[pose ? (pose === 1 ? '1 posa' : pose + ' pose') : '', ints ? (ints === 1 ? '1 intervento' : ints + ' interventi') : '', g.ultimo ? 'ultima volta ' + fmtD(g.ultimo, { day: 'numeric', month: 'short', year: 'numeric' }) : ''].filter(Boolean).join(' · ')}</div>
+        ${g.items.map(it => voceCantRiv(trovaLavRiv(it.x.id, it.kind) || (RIV.vecchi || []).find(v => v.id === it.x.id && v.kind === it.kind) || it.x, it.kind === 'interventi' ? ++nInt : 0)).join('')}
+      </div></details>`;
+  };
+  return `<div class="row between"><h2>Cantieri</h2><button class="btn sm" data-act="rivAggiorna" type="button">Aggiorna</button></div>
+  <div class="small muted">Una cartella per ogni cantiere (cliente finale e indirizzo): dentro trovi la posa e gli interventi, con quello che è stato fatto ogni volta, le foto e i documenti. Tocca «Apri la scheda» per correggere i dati o aggiungere foto e documenti.</div>
+  ${G.length > 5 ? `<label class="f"><span class="sr">Cerca un cantiere</span><input id="cercaCantRiv" type="search" placeholder="Cerca per cliente finale o indirizzo…" autocomplete="off"></label>` : ''}
+  <div class="stack">${G.map(cartella).join('') || '<div class="empty small">Ancora nessun cantiere.</div>'}</div>
+  ${RIV.vecchiCarico === true ? '' : '<div class="small muted">Sto caricando anche i cantieri più vecchi…</div>'}`;
+}
 /** Ruolo dell'accesso del rivenditore: titolare, logistica / commerciale, amministrazione. */
 const profRiv = () => store.st.accesso?.profilo || 'titolare';
 const puoFirmare = d => d?.kind === 'preventivi' ? profRiv() === 'titolare' : d?.consuntivo ? profRiv() !== 'logistica' : false;
 const soloGuarda = () => profRiv() === 'amministrazione';   // vede il calendario e i lavori, ma non cambia niente
-const tabsRiv = () => profRiv() === 'amministrazione' ? [['miei', 'I tuoi documenti'], ['cal', 'Calendario'], ['prev', 'Preventivi'], ['listino', 'Listino'], ['doc', 'Documenti azienda']] : [['cal', 'Calendario'], ['prev', 'Preventivo'], ['listino', 'Listino'], ['miei', 'I tuoi documenti'], ['doc', 'Documenti azienda']];
+const tabsRiv = () => profRiv() === 'amministrazione' ? [['miei', 'I tuoi documenti'], ['cal', 'Calendario'], ['cant', 'Cantieri'], ['prev', 'Preventivi'], ['listino', 'Listino'], ['doc', 'Documenti azienda']] : [['cal', 'Calendario'], ['cant', 'Cantieri'], ['prev', 'Preventivo'], ['listino', 'Listino'], ['miei', 'I tuoi documenti'], ['doc', 'Documenti azienda']];
 const tabRiv = () => tabsRiv().some(([k]) => k === UI.rivTab) ? UI.rivTab : tabsRiv()[0][0];
 function rRivTabs() {
   const t = tabRiv();
@@ -2092,7 +2140,7 @@ document.addEventListener('click', async e => {
       if (giorniLavorativi(RIV.da, arg).length > 11) { toast('Al massimo due settimane per prenotazione'); break; }
       RIV.a = arg; render(); break;
     }
-    case 'rivAggiorna': await caricaRiv(true); toast('Calendario aggiornato'); break;
+    case 'rivAggiorna': RIV.vecchiCarico = false; await caricaRiv(true); toast(UI.rivTab === 'cant' ? 'Cantieri aggiornati' : 'Calendario aggiornato'); break;
     case 'rivPerInt': { RIV.perInt = id; RIV.da = RIV.a = ''; render(); toast('Tocca il giorno nel calendario: poi «Chiedi la data»'); window.scrollTo({ top: 0, behavior: 'smooth' }); break; }
     case 'rivLav': { const l = trovaLavRiv(id, arg); if (l) sheetLavRiv(l); break; }
     case 'rivLavMod': { const l = trovaLavRiv(id, arg); if (l) sheetLavRiv(l, true); break; }
@@ -2272,7 +2320,7 @@ function render() {
 
   if (st.accesso?.cambio_password) { $('#main').innerHTML = rCambioPw(); return; }
   if (st.ruolo === 'rivenditore' || st.ruolo === 'dipendente') avviaPushAuto();
-  if (st.ruolo === 'rivenditore') { const t = tabRiv(); $('#main').innerHTML = bannerPushRiv() + rRivTabs() + (t === 'prev' ? rRivPreventivo() : t === 'listino' ? rRivListino() : t === 'doc' ? rRivDocumenti() : t === 'miei' ? rRivMieiDoc() : rRivenditore()) + (t === 'cal' ? '' : `<div class="row between small muted"><span>${esc(st.email)}</span><button class="linkbtn" data-act="logout" type="button">Esci</button></div>`); hydrateFiles($('#main')); hydrateFotoRich($('#main')); return; }
+  if (st.ruolo === 'rivenditore') { const t = tabRiv(); $('#main').innerHTML = bannerPushRiv() + rRivTabs() + (t === 'prev' ? rRivPreventivo() : t === 'listino' ? rRivListino() : t === 'doc' ? rRivDocumenti() : t === 'miei' ? rRivMieiDoc() : t === 'cant' ? rRivCantieri() : rRivenditore()) + (t === 'cal' ? '' : `<div class="row between small muted"><span>${esc(st.email)}</span><button class="linkbtn" data-act="logout" type="button">Esci</button></div>`); hydrateFiles($('#main')); hydrateFotoRich($('#main')); return; }
   if (st.ruolo === 'dipendente') { $('#main').innerHTML = rDipendente(); hydrateFiles($('#main')); return; }
   if (st.ruolo === 'nessuno' || st.ruolo === 'sospeso') { $('#main').innerHTML = rSenzaAccesso(); return; }
   if (!GESTORE()) { $('#main').innerHTML = '<div class="empty" style="margin-top:20px">Caricamento…</div>'; return; }
@@ -5034,51 +5082,17 @@ function rClienti() {
 /** La scheda del cliente, a tutta pagina. */
 function rCliente(c) {
   const k = crmDi(c); cliCtx = c;
-  const tab = UI.crmTab || 'panoramica';
-  const TABC = [['panoramica', 'Panoramica'], ['attivita', 'Attività'], ['lavori', `Lavori ${k.lav.length + k.int.length || ''}`], ['preventivi', `Preventivi ${k.prev.length || ''}`], ['documenti', 'Documenti'], ['contatti', 'Contatti']];
+  const CANT = cantieriCliente(c, k);
+  const tab = ['cantieri', 'preventivi', 'documenti', 'contatti'].includes(UI.crmTab) ? UI.crmTab : 'cantieri';
+  const TABC = [['cantieri', `Cantieri ${CANT.length || ''}`], ['preventivi', `Preventivi ${k.prev.length || ''}`], ['documenti', 'Documenti'], ['contatti', 'Contatti']];
   const riga = (d, tipo, testo, chip, act, id, futuro) => `<div class="hist ${futuro ? 'futuro' : ''}" role="button" tabindex="0" data-act="${act}" data-id="${esc(id)}"><span class="hd num">${d ? fmtD(d, { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'}</span><span class="hm"><b>${tipo}</b>${testo ? ' · ' + esc(testo) : ''}</span><span class="hr">${chip || ''}</span></div>`;
   const chipInt = i => { const st = STATI.find(x => x[0] === (i.stato || 'aperto')) || STATI[0]; return `<span class="chip ${st[2]}">${st[1]}</span>`; };
   const rigaLav = l => riga(l.data, l.dataFine && l.dataFine > l.data ? `Posa (${daysBetween(l.data, l.dataFine) + 1} giorni)` : 'Posa', [rifDi(l), l.installato || l.indirizzo].filter(Boolean).join(' · '), `<span class="chip ${(l.giorniFatti || []).length ? 'ok' : l.data > TODAY ? 'in' : ''}">${(l.giorniFatti || []).length ? 'Fatta' : l.data > TODAY ? 'In programma' : ammOf(l.amm)[1]}</span>`, 'editLav', l.id, l.data > TODAY);
   const rigaInt = i => riga(i.dataProg || i.data, i.dataProg ? 'Intervento' : 'Intervento da programmare', [rifDi(i), i.descrizione].filter(Boolean).join(' · '), chipInt(i), 'editInt', i.id, (i.dataProg || '') > TODAY);
   const rigaPrev = p => riga(p.data, `Preventivo ${p.numero || ''}`, [p.riferimento, p.oggetto || p.cantiere].filter(Boolean).join(' · '), `<span class="num small">${eur(totPrev(p).totale)}</span> <span class="chip ${statoPrev(p.stato)[2]}">${statoPrev(p.stato)[1]}</span>`, 'editPrev', p.id);
-  // la storia: attività scritte a mano + tutto quello che è successo nell'app
-  const att = (c.attivita || []).map(a => ({ d: a.data, ord: a.data + (a.ora || ''), h: `<div class="tl man"><span class="tli">${svg((TIPI_ATT.find(t => t[0] === a.tipo) || TIPI_ATT[4])[2] || 'doc', 'i')}</span><div class="mid"><div class="small muted">${fmtD(a.data, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}${a.ora ? ' · ' + esc(a.ora) : ''} · ${(TIPI_ATT.find(t => t[0] === a.tipo) || TIPI_ATT[4])[1]}</div><div class="prewrap">${esc(a.testo || '')}</div></div><button type="button" class="iconbtn sm" data-act="crmAttDel" data-id="${esc(c.id)}" data-arg="${esc(a.id)}" aria-label="Elimina">×</button></div>` }));
-  const auto = [
-    ...k.prev.map(p => ({ d: p.data, ord: p.data, h: `<div class="tl" role="button" tabindex="0" data-act="editPrev" data-id="${esc(p.id)}"><span class="tli">${svg('prev', 'i')}</span><div class="mid"><div class="small muted">${fmtD(p.data, { day: 'numeric', month: 'short', year: 'numeric' })} · Preventivo</div><div>N. ${esc(p.numero || '')} ${statoPrev(p.stato)[1].toLowerCase()}${p.riferimento ? ' · Rif. ' + esc(p.riferimento) : ''}</div></div></div>` })),
-    ...k.lav.map(l => ({ d: l.data, ord: l.data, h: `<div class="tl" role="button" tabindex="0" data-act="editLav" data-id="${esc(l.id)}"><span class="tli">${svg('cal', 'i')}</span><div class="mid"><div class="small muted">${fmtD(l.data, { day: 'numeric', month: 'short', year: 'numeric' })} · Posa</div><div>${esc([rifDi(l), l.installato || l.indirizzo].filter(Boolean).join(' · ') || 'Posa')}</div></div></div>` })),
-    ...k.int.filter(i => i.dataProg || i.data).map(i => ({ d: i.dataProg || i.data, ord: i.dataProg || i.data, h: `<div class="tl" role="button" tabindex="0" data-act="editInt" data-id="${esc(i.id)}"><span class="tli">${svg('int', 'i')}</span><div class="mid"><div class="small muted">${fmtD(i.dataProg || i.data, { day: 'numeric', month: 'short', year: 'numeric' })} · Intervento ${chipInt(i)}</div><div>${esc(i.descrizione || '')}</div></div></div>` })),
-    ...k.mod.map(m => ({ d: m.data, ord: m.data, h: `<div class="tl" role="button" tabindex="0" data-act="editMod" data-id="${esc(m.id)}"><span class="tli">${svg('clip2', 'i')}</span><div class="mid"><div class="small muted">${fmtD(m.data, { day: 'numeric', month: 'short', year: 'numeric' })} · Modulo</div><div>${esc(m.titolo || '')} · ${m.stato === 'firmato' ? 'firmato' : 'da firmare'}</div></div></div>` })),
-    ...k.richieste.map(r => ({ d: String(r.creato || '').slice(0, 10), ord: String(r.creato || ''), h: `<div class="tl" role="button" tabindex="0" data-act="menuGo" data-arg="richieste"><span class="tli">${svg('bell', 'i')}</span><div class="mid"><div class="small muted">${fmtD(String(r.creato).slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })} · Richiesta dall'area riservata</div><div>${esc([r.cliente, r.indirizzo].filter(Boolean).join(' · ') || 'Richiesta di preventivo')}</div></div></div>` })),
-  ];
-  const storia = [...att, ...auto].filter(x => x.d && x.d <= TODAY).sort((a, b) => String(b.ord).localeCompare(String(a.ord)));
-  const formAtt = `<div class="panel stack crmadd"><div class="row between"><b>Segna un contatto o una nota</b></div>
-    <div class="chips" role="group" aria-label="Tipo">${TIPI_ATT.map(([t, l], i) => `<button type="button" class="chipf" data-act="crmAttTipo" data-arg="${t}" aria-pressed="${(UI.crmAttTipo || 'chiamata') === t}">${l}</button>`).join('')}</div>
-    <textarea id="crmAttTesto" rows="2" placeholder="Es. sentito per il preventivo, richiama lunedì; misure prese…"></textarea>
-    <div class="row"><input type="date" id="crmAttData" value="${TODAY}" aria-label="Data"><button type="button" class="btn sm primary" data-act="crmAttAdd" data-id="${esc(c.id)}">Aggiungi</button></div></div>`;
-  const formAz = `<div class="row crmazadd"><input id="crmAzTesto" type="text" placeholder="Prossima azione: es. richiamare per conferma"><input id="crmAzData" type="date" value="${piuGiorni(TODAY, 3)}" aria-label="Entro il"><button type="button" class="btn sm primary" data-act="crmAzAdd" data-id="${esc(c.id)}">${svg('plus', 'i')}</button></div>`;
-  const azioni = `<section class="panel stack"><div class="row between"><b>Prossime azioni</b>${k.az.length ? `<span class="chip ${k.scadute.length ? 'bad' : ''}">${k.az.length}</span>` : ''}</div>
-    ${k.az.map(z => `<div class="azrow ${z.data && z.data < TODAY ? 'late' : ''}"><button type="button" class="azcheck" data-act="crmAzFatto" data-id="${esc(c.id)}" data-arg="${esc(z.id)}" aria-label="Fatto"></button><span class="mid">${esc(z.testo)}</span><span class="small ${z.data && z.data < TODAY ? 'bad' : 'muted'}">${z.data ? (z.data === TODAY ? 'oggi' : fmtD(z.data, { day: 'numeric', month: 'short' })) : ''}</span><button type="button" class="iconbtn sm" data-act="crmAzDel" data-id="${esc(c.id)}" data-arg="${esc(z.id)}" aria-label="Elimina">×</button></div>`).join('') || '<div class="small muted">Nessuna azione in sospeso. Aggiungine una per non dimenticarti di richiamare: te la ricordo nel «Da fare» del giorno.</div>'}
-    ${formAz}</section>`;
-  const fatte = (c.azioni || []).filter(z => z.fatto).slice(-5).reverse();
   let corpo = '';
-  if (tab === 'panoramica') corpo = `
-    <div class="kpis"><div class="kpi"><div class="l">Pose</div><div class="v">${k.lav.length}</div></div><div class="kpi"><div class="l">Interventi</div><div class="v">${k.int.length}</div></div><div class="kpi"><div class="l">Preventivi aperti</div><div class="v">${k.prevAperti.length}</div></div><div class="kpi"><div class="l">Preventivi accettati</div><div class="v">${k.conv == null ? '—' : k.conv + '%'}</div></div></div>
-    ${azioni}
-    <section class="stack"><div class="row between"><h3>In programma</h3><div class="row"><button class="btn sm" data-act="cliLav" type="button">+ Posa</button><button class="btn sm" data-act="cliInt" type="button">+ Intervento</button></div></div>
-      <div class="histlist">${k.prossimi.map(p => p.kind === 'lavori' ? rigaLav(p.x) : rigaInt(p.x)).join('') || '<div class="small muted">Niente in programma.</div>'}</div></section>
-    ${k.prevAperti.length ? `<section class="stack"><h3>Preventivi aperti</h3><div class="histlist">${k.prevAperti.map(rigaPrev).join('')}</div></section>` : ''}
-    <section class="stack"><div class="row between"><h3>Ultime attività</h3><button class="linkbtn small" data-act="crmTab" data-arg="attivita" type="button">Tutte</button></div>
-      <div class="timeline">${storia.slice(0, 4).map(x => x.h).join('') || '<div class="small muted">Ancora niente.</div>'}</div></section>
-    ${c.note ? `<section class="panel stack"><b>Note</b><div class="small prewrap">${esc(c.note)}</div></section>` : ''}`;
-  else if (tab === 'attivita') corpo = `${formAtt}<div class="timeline">${storia.map(x => x.h).join('') || '<div class="small muted">Ancora niente: segna qui telefonate, sopralluoghi e accordi presi.</div>'}</div>
-    ${fatte.length ? `<details><summary class="small muted">Azioni fatte di recente</summary><ul class="small">${fatte.map(z => `<li>${esc(z.testo)}${z.fattoIl ? ' · ' + fmtD(z.fattoIl, { day: 'numeric', month: 'short' }) : ''} <button type="button" class="linkbtn" data-act="crmAzRiapri" data-id="${esc(c.id)}" data-arg="${esc(z.id)}">riapri</button></li>`).join('')}</ul></details>` : ''}`;
-  else if (tab === 'lavori') {
-    const fut = [...k.lav.filter(l => (l.dataFine || l.data) >= TODAY).map(l => [l.data, rigaLav(l)]), ...k.int.filter(i => !intChiuso(i)).map(i => [i.dataProg || '9999', rigaInt(i)])].sort((a, b) => a[0].localeCompare(b[0]));
-    const pas = [...k.lav.filter(l => (l.dataFine || l.data) < TODAY).map(l => [l.data, rigaLav(l)]), ...k.int.filter(intChiuso).map(i => [i.dataProg || i.data, rigaInt(i)])].sort((a, b) => b[0].localeCompare(a[0]));
-    corpo = `<div class="row"><button class="btn sm primary" data-act="cliLav" type="button">+ Posa</button><button class="btn sm" data-act="cliInt" type="button">+ Intervento</button><button class="btn sm dark" data-act="cliCal" type="button">${svg('cal', 'i')} Calendario</button></div>
-      <section class="stack"><h3>Da fare</h3><div class="histlist">${fut.map(x => x[1]).join('') || '<div class="small muted">Niente da fare.</div>'}</div></section>
-      <section class="stack"><h3>Fatti</h3><div class="histlist">${pas.map(x => x[1]).join('') || '<div class="small muted">Ancora nessun lavoro.</div>'}</div></section>`;
-  } else if (tab === 'preventivi') corpo = `<div class="row"><button class="btn sm primary" data-act="cliPrev" type="button">+ Preventivo</button></div>
+  if (tab === 'cantieri') corpo = htmlCantieriCliente(c, CANT);
+  else if (tab === 'preventivi') corpo = `<div class="row"><button class="btn sm primary" data-act="cliPrev" type="button">+ Preventivo</button></div>
     ${k.prev.length ? `<div class="small muted">${k.prev.length} preventivi · ${k.prev.filter(p => p.stato === 'accettato').length} accettati${k.conv != null ? ` (${k.conv}% di quelli decisi)` : ''}</div>` : ''}
     <div class="histlist">${[...k.prev].sort((a, b) => String(b.data).localeCompare(String(a.data))).map(rigaPrev).join('') || '<div class="small muted">Nessun preventivo.</div>'}</div>
     ${k.richieste.length ? `<section class="stack"><h3>Richieste dall'area riservata</h3><div class="histlist">${k.richieste.map(r => riga(String(r.creato).slice(0, 10), 'Richiesta', [r.cliente, r.indirizzo].filter(Boolean).join(' · '), `<span class="chip">${{ nuova: 'Nuova', in_lavorazione: 'In preparazione', inviato: 'Preventivo pronto', chiusa: 'Chiusa' }[r.stato] || ''}</span>`, 'menuGo', '', false).replace('data-act="menuGo" data-id=""', 'data-act="menuGo" data-arg="richieste"')).join('')}</div></section>` : ''}`;
@@ -5089,7 +5103,7 @@ function rCliente(c) {
       ${g ? '' : '<div class="small muted">Questo cliente non ha l\'accesso all\'area riservata: i documenti glieli mandi tu dal tasto «PDF».</div>'}`;
   } else if (tab === 'contatti') corpo = `
     <section class="panel stack"><div class="row between"><b>Dati</b><button class="btn sm" data-act="crmDati" data-id="${esc(c.id)}" type="button">Modifica</button></div>
-      <dl class="crmdati">${[['Tipo', tipoCliente(c.tipo)], ['Referente', c.referente], ['Telefono', c.telefono], ['Email', c.email], ['Indirizzo', c.indirizzo], ['P. IVA / C.F.', c.piva], ['SDI o PEC', c.sdi], ['Cliente dal', c.creato ? fmtD(c.creato, { day: 'numeric', month: 'long', year: 'numeric' }) : '']].filter(([, v]) => v).map(([l, v]) => `<dt>${l}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>
+      <dl class="crmdati">${[['Tipo', tipoCliente(c.tipo)], ['Referente', c.referente], ['Telefono', c.telefono], ['Email', c.email], ['Indirizzo', c.indirizzo], ['P. IVA / C.F.', c.piva], ['SDI o PEC', c.sdi], ['Cliente dal', c.creato ? fmtD(c.creato, { day: 'numeric', month: 'long', year: 'numeric' }) : '']].filter(([, v]) => v).map(([l, v]) => `<dt>${l}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${c.note ? `<div class="small prewrap">${esc(c.note)}</div>` : ''}</section>
     <section class="stack"><div class="row between"><h3>Persone di riferimento</h3><button class="btn sm" data-act="crmCont" data-id="${esc(c.id)}" type="button">${svg('plus', 'i')} Persona</button></div>
       ${(c.contatti || []).map(p => `<div class="card"><div class="row between"><span class="t">${esc(p.nome || '')}${p.ruolo ? ` <small class="muted">${esc(p.ruolo)}</small>` : ''}</span><button type="button" class="btn sm" data-act="crmCont" data-id="${esc(c.id)}" data-arg="${esc(p.id)}">Modifica</button></div>
         <div class="links">${p.telefono ? `<a href="tel:${esc(p.telefono.replace(/\s/g, ''))}">${esc(p.telefono)}</a><a href="https://wa.me/${esc(telWa(p.telefono))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}${p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ''}</div></div>`).join('') || '<div class="small muted">Aggiungi le persone con cui parli: titolare, ufficio tecnico, amministrazione, capocantiere…</div>'}</section>
@@ -5103,6 +5117,98 @@ function rCliente(c) {
   </div>
   <div class="seg segscroll crmtabs" role="tablist">${TABC.map(([t, l]) => `<button type="button" data-act="crmTab" data-arg="${t}" aria-pressed="${tab === t}">${l.trim()}</button>`).join('')}</div>
   <div class="stack">${corpo}</div>`;
+}
+/* ===== Cartelle dei cantieri nella scheda del cliente =====
+   Un cantiere = stesso indirizzo e stesso riferimento (cliente finale); un intervento nato da una posa (cantiereId) va nella cartella della posa.
+   Dentro: la posa, poi Intervento 1, 2, 3… con quello che è stato fatto ogni volta. */
+const chiaveCant = x => normNome(x.indirizzo) + '|' + normNome(rifDi(x));
+function raggruppaCantieri(L, posaDi = () => null) {
+  const G = new Map();
+  for (const it of L) { const p = it.kind === 'interventi' && it.x.cantiereId ? posaDi(it.x.cantiereId) : null; const k = chiaveCant(p || it.x); if (!G.has(k)) G.set(k, []); G.get(k).push(it); }
+  // senza riferimento o senza indirizzo: se c'è un solo cantiere che combacia con l'altro dato, va lì
+  for (const k of [...G.keys()]) {
+    const [ind, rif] = k.split('|'); if (ind && rif) continue; if (!ind && !rif) continue;
+    const cand = [...G.keys()].filter(j => j !== k && (ind ? j.split('|')[0] === ind : j.split('|')[1] === rif));
+    if (cand.length === 1) { G.get(cand[0]).push(...G.get(k)); G.delete(k); }
+  }
+  const dataIt = it => it.kind === 'lavori' ? it.x.data || '' : it.x.dataProg || '';
+  return [...G.entries()].map(([key, items]) => {
+    items.sort((a, b) => (dataIt(a) || '9999').localeCompare(dataIt(b) || '9999') || (a.kind === 'lavori' ? -1 : 1));
+    const conRif = items.find(it => rifDi(it.x)), conInd = items.find(it => String(it.x.indirizzo || '').trim());
+    const date = items.map(dataIt).filter(Boolean).sort();
+    return { key, items, rif: conRif ? rifDi(conRif.x) : '', indirizzo: conInd ? String(conInd.x.indirizzo).trim() : '', ultimo: date.filter(d => d <= TODAY).pop() || '', prossimo: date.find(d => d > TODAY) || '', daProg: items.some(it => it.kind === 'interventi' && !it.x.dataProg && !['completato', 'annullato'].includes(it.x.stato)) };
+  }).sort((a, b) => (b.prossimo || b.daProg ? 1 : 0) - (a.prossimo || a.daProg ? 1 : 0) || String(b.ultimo || b.prossimo).localeCompare(String(a.ultimo || a.prossimo)));
+}
+/** Le giornate in cui sei stato davvero in quel lavoro (fino a oggi). */
+function giorniFattiDi(it) {
+  const x = it.x;
+  if (it.kind === 'lavori') return (x.giorniFatti || []).length ? x.giorniFatti : x.forse ? [] : giorniPosa(x).filter(d => d <= TODAY);
+  const v = visiteDi(x).map(y => y.data); if (x.dataProg && x.dataProg <= TODAY && x.stato !== 'annullato') v.push(x.dataProg);
+  return [...new Set(v)];
+}
+function cantieriCliente(c, k) {
+  const nome = normNome(c.nome), visti = new Set();
+  const suoi = [...k.lav.map(x => ({ kind: 'lavori', x })), ...k.int.map(x => ({ kind: 'interventi', x }))];
+  // il cliente finale: i lavori fatti per lui tramite un rivenditore o un'impresa
+  const tramite = !nome ? [] : [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))]
+    .filter(({ x }) => normNome(rifDi(x)) === nome && x.clienteId !== c.id && normNome(x.cliente) !== nome).map(it => ({ ...it, tramite: true }));
+  const L = [...suoi, ...tramite].filter(({ x }) => x && x.stato !== 'annullato' && !visti.has(x.id) && visti.add(x.id));
+  const posa = new Map(S.lavori.map(l => [l.id, l]));
+  return raggruppaCantieri(L, id => posa.get(id));
+}
+function voceCantiere(it, n, c) {
+  const x = it.x, pos = it.kind === 'lavori';
+  const titolo = pos ? (x.forse ? 'Posa (in forse)' : 'Posa') : `Intervento ${n}`;
+  const quando = pos ? (x.dataFine && x.dataFine > x.data ? `dal ${fmtD(x.data, { day: 'numeric', month: 'short' })} al ${fmtD(x.dataFine, { day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(x.data, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))
+    : x.dataProg ? fmtD(x.dataProg, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'da programmare';
+  const st = pos ? ((x.giorniFatti || []).length ? ['ok', 'Fatta'] : x.data > TODAY ? ['in', 'In programma'] : x.data ? ['ok', 'Fatta'] : ['', '']) : (() => { const t = STATI.find(s => s[0] === (x.stato || 'aperto')) || STATI[0]; return [t[2], t[1]]; })();
+  const cosa = pos ? x.installato : x.descrizione;
+  const righe = (x.righe || []).filter(r => (r.descr || r.nome) && !r.auto && !r.km);
+  const mats = (x.materiali || []).filter(m => m && m.nome);
+  const gg = pos && x.dataFine && x.dataFine > x.data ? giorniPosa(x) : [];
+  const vis = pos ? [] : visiteDi(x), sosp = sospesiAperti(x);
+  const all = (x.allegati || []).filter(f => f?.path), foto = all.filter(eImmagine), doc = all.filter(f => !eImmagine(f));
+  const futuro = pos ? x.data > TODAY : !x.dataProg || x.dataProg > TODAY;
+  return `<div class="cantvoce ${futuro ? 'futuro' : ''}">
+    <div class="row between"><span><b>${titolo}</b> <span class="small muted">· ${esc(quando)}</span></span>${st[1] ? `<span class="chip ${st[0]}">${esc(st[1])}</span>` : ''}</div>
+    ${it.tramite || (c && x.cliente && normNome(x.cliente) !== normNome(c.nome)) ? `<div class="small muted">Per ${esc(x.cliente)}</div>` : ''}
+    ${cosa ? `<div class="small prewrap">${esc(cosa)}</div>` : ''}
+    ${righe.length ? `<ul class="oggivoci small">${righe.map(r => `<li><span>${esc(r.descr || r.nome)}</span>${n2(r.qta) ? `<b class="num">${num(r.qta, n2(r.qta) % 1 ? 2 : 0)}${r.unita && r.unita !== 'pz' ? ' ' + esc(r.unita) : ''}</b>` : ''}</li>`).join('')}</ul>` : ''}
+    ${pos && n2(x.pezzi) ? `<div class="small">Pezzi posati: <b class="num">${num(x.pezzi, 0)}</b></div>` : ''}
+    ${mats.length ? `<div class="small muted">Materiale: ${mats.map(m => esc(`${n2(m.qta) ? num(m.qta, 0) + ' × ' : ''}${m.nome}`)).join(' · ')}</div>` : ''}
+    ${gg.length ? `<div class="small muted">Giornate: ${gg.map(g => `${fmtD(g, { weekday: 'short', day: 'numeric', month: 'short' })}${testoOrario(x, g) ? ' ' + esc(testoOrario(x, g)) : ''}${(x.giorniFatti || []).includes(g) ? ' ✓' : ''}`).join(' · ')}</div>` : ''}
+    ${vis.map(v => `<div class="small muted">Passaggio del ${esc(dIt(v.data))}: lavoro non finito${v.nota ? ' · ' + esc(v.nota) : ''}</div>`).join('')}
+    ${sosp.length ? `<div class="sospcard small"><b>Da completare</b><ul>${sosp.map(r => `<li>${esc(r.t)}</li>`).join('')}</ul></div>` : ''}
+    ${x.note ? `<div class="small muted prewrap">${esc(x.note)}</div>` : ''}
+    ${foto.length ? `<div class="thumbs">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="chiusoFoto" data-arg="${it.kind}" data-id="${esc(x.id)}" data-n="${i}" aria-label="Apri la foto ${i + 1}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
+    ${doc.length ? `<div class="files">${doc.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="chiusoFile" data-arg="${it.kind}" data-id="${esc(x.id)}" data-n="${i}">${esc(f.nome || 'Documento')}</button></div>`).join('')}</div>` : ''}
+    <div class="row"><button type="button" class="btn sm" data-act="${pos ? 'editLav' : 'editInt'}" data-id="${esc(x.id)}">Apri la scheda</button></div>
+  </div>`;
+}
+function riassuntoCant(g) {
+  const pose = g.items.filter(it => it.kind === 'lavori').length, ints = g.items.length - pose;
+  const giorni = new Set(g.items.flatMap(giorniFattiDi)).size;
+  const volte = g.items.reduce((n, it) => n + (it.kind === 'lavori' ? (giorniFattiDi(it).length ? 1 : 0) : giorniFattiDi(it).length), 0);
+  return [pose ? (pose === 1 ? '1 posa' : pose + ' pose') : '', ints ? (ints === 1 ? '1 intervento' : ints + ' interventi') : '', giorni ? (giorni === 1 ? '1 giorno di lavoro' : giorni + ' giorni di lavoro') : '', volte > 1 ? `sei andato ${volte} volte` : ''].filter(Boolean).join(' · ');
+}
+function htmlCantieriCliente(c, CANT) {
+  UI.cantAperti ||= new Set();
+  const cartella = g => {
+    let nInt = 0;
+    const fin = g.rif && normNome(g.rif) !== normNome(c.nome) ? trovaCliente(g.rif) : null;
+    const rapp = g.items.find(it => it.kind === 'lavori') || g.items[g.items.length - 1];
+    const aperta = UI.cantAperti.has(g.key) || CANT.length === 1;
+    return `<details class="tend cantf" data-cant="${esc(g.key)}" data-q="${esc(normNome([g.rif, g.indirizzo, ...g.items.map(it => it.x.cliente)].join(' ')))}" ${aperta ? 'open' : ''}><summary><span class="tend-t">${svg('folder', 'i')} ${esc([g.rif, g.indirizzo].filter(Boolean).join(' · ') || 'Senza indirizzo')}</span>${g.prossimo ? `<span class="chip in">${fmtD(g.prossimo, { day: 'numeric', month: 'short' })}</span>` : g.daProg ? '<span class="chip warn">da programmare</span>' : `<span class="chip">${g.items.length}</span>`}</summary>
+      <div class="stack tend-c">
+        <div class="small muted">${esc(riassuntoCant(g))}${g.ultimo ? ` · ultima volta ${esc(fmtD(g.ultimo, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</div>
+        <div class="row">${g.indirizzo ? `<a class="btn sm" href="https://maps.apple.com/?q=${encodeURIComponent(g.indirizzo)}" target="_blank" rel="noopener">${svg('pin', 'i')} Mappa</a>` : ''}<button type="button" class="btn sm" data-act="cantInt" data-arg="${rapp.kind}" data-id="${esc(rapp.x.id)}">+ Intervento qui</button>${fin ? `<button type="button" class="btn sm" data-act="crmApri" data-arg="${esc(fin.id)}">${svg('cli', 'i')} Scheda di ${esc(fin.nome)}</button>` : ''}</div>
+        ${g.items.map(it => voceCantiere(it, it.kind === 'interventi' ? ++nInt : 0, c)).join('')}
+      </div></details>`;
+  };
+  return `<div class="row"><button class="btn sm primary" data-act="cliLav" type="button">+ Posa</button><button class="btn sm" data-act="cliInt" type="button">+ Intervento</button><button class="btn sm dark" data-act="cliCal" type="button">${svg('cal', 'i')} Calendario</button></div>
+    ${CANT.length > 5 ? `<label class="f"><span class="sr">Cerca un cantiere</span><input id="cercaCantCli" type="search" placeholder="Cerca per cliente finale o indirizzo…" autocomplete="off"></label>` : ''}
+    <div class="small muted">${CANT.length ? `${CANT.length} ${CANT.length === 1 ? 'cantiere' : 'cantieri'}: apri una cartella per vedere la posa e gli interventi, con quello che è stato fatto ogni volta.` : ''}</div>
+    <div class="stack" id="cantCli">${CANT.map(cartella).join('') || '<div class="small muted">Ancora nessun cantiere.</div>'}</div>`;
 }
 /** Persona di riferimento del cliente. */
 function sheetContatto(c, p) {
@@ -5158,7 +5264,7 @@ function sheetCliente(c, soloDati = false) {
     const d = { ...stripId(c), nome, tipo: fd.get('kTipo'), referente: fd.get('kRef').trim(), telefono: fd.get('kTel').trim(), email: fd.get('kEmail').trim(), piva: fd.get('kPiva').trim(), indirizzo: fd.get('kInd').trim(), sdi: fd.get('kSdi').trim(), iva: fd.get('kIva'), note: fd.get('kNote').trim() };
     if (isNew) d.creato = TODAY;
     const id = store.put('clienti', isNew ? null : c.id, d);
-    if (isNew) { UI.cliApri = id; UI.crmTab = 'panoramica'; UI.tab = 'cli'; }
+    if (isNew) { UI.cliApri = id; UI.crmTab = 'cantieri'; UI.tab = 'cli'; }
     if (!isNew && normNome(c.nome) !== normNome(nome)) {
       // nome cambiato: aggiorna anche pose, interventi e preventivi collegati
       for (const x of s.lav) store.put('lavori', x.id, { ...stripId(x), cliente: nome, clienteId: id });
@@ -6029,7 +6135,7 @@ document.addEventListener('click', async e => {
     case 'calTutti': UI.calCli = null; render(); break;
     case 'editCli': case 'crmApri': {
       const cid = id || arg; if (!S.clienti.some(x => x.id === cid)) break;
-      closeSheet(); UI.tab = 'cli'; if (UI.cliApri !== cid) UI.crmTab = 'panoramica'; UI.cliApri = cid;
+      closeSheet(); UI.tab = 'cli'; if (UI.cliApri !== cid) UI.crmTab = 'cantieri'; UI.cliApri = cid;
       try { history.replaceState(null, '', '#cli'); } catch {} render(); window.scrollTo({ top: 0 }); break;
     }
     case 'crmIndietro': UI.cliApri = null; render(); window.scrollTo({ top: 0 }); break;
@@ -6056,6 +6162,10 @@ document.addEventListener('click', async e => {
     case 'cliTipo': UI.cliTipo = arg; render(); break;
     case 'cliOrd': UI.cliOrd = arg || (UI.cliOrd === 'nome' ? 'recenti' : 'nome'); render(); break;
     case 'cliPrev': { const c = cliCtx; if (!c) break; sheetPrev(null); $('#f_cnome').value = c.nome; compilaDaRubrica(c.nome); break; }
+    case 'cantInt': { const x = (S[arg] || []).find(r => r.id === id); if (!x) break;
+      const pre = { cliente: x.cliente || '', ...(x.clienteId ? { clienteId: x.clienteId } : {}), riferimento: rifDi(x), indirizzo: x.indirizzo || '', cantiereId: arg === 'lavori' ? x.id : (x.cantiereId || ''), ...(x.sede ? { sede: x.sede } : {}) };
+      ['telefono', 'telefonoChi', 'telefono2', 'telefono2Chi'].forEach(k => { if (x[k]) pre[k] = x[k]; });
+      sheetInt(null, '', pre); aggiornaCliInfo(); break; }
     case 'cliLav': { const c = cliCtx; if (!c) break; sheetLav(null, { cliente: c.nome }); break; }
     case 'cliInt': { const c = cliCtx; if (!c) break; sheetInt(null); $('#f_cliente').value = c.nome; compilaDaRubrica(c.nome); aggiornaCliInfo(); break; }
     case 'newPrev': sheetPrev(null); break;
@@ -6135,7 +6245,7 @@ document.addEventListener('click', async e => {
     case 'unseed': unseed(); render(); break;
     case 'pushOn': pushOn(); break;
     case 'bannerPushVia': try { localStorage.setItem('ddp:bannerPush', arg); } catch {} $('#bannerPush')?.remove(); break;
-    case 'logout': await store.logout(); UI.tab = 'oggi'; UI.authView = 'login'; Object.assign(RIV, { carico: false, mie: [], da: '', a: '', listino: null, listinoCarico: false, prev: null }); UI.rivTab = 'cal'; RIV.occ.clear(); RIV.mesiCaricati.clear(); Object.assign(DIP, { carico: false, lavori: [], moduli: [] }); Object.assign(ACC, { ok: null, t: 0, membri: [], richieste: [], pren: [] }); render(); break;
+    case 'logout': await store.logout(); UI.tab = 'oggi'; UI.authView = 'login'; Object.assign(RIV, { carico: false, mie: [], da: '', a: '', listino: null, listinoCarico: false, prev: null, vecchi: [], vecchiCarico: false }); UI.rivTab = 'cal'; RIV.occ.clear(); RIV.mesiCaricati.clear(); Object.assign(DIP, { carico: false, lavori: [], moduli: [] }); Object.assign(ACC, { ok: null, t: 0, membri: [], richieste: [], pren: [] }); render(); break;
   }
 });
 document.addEventListener('keydown', e => {
@@ -6195,6 +6305,7 @@ document.addEventListener('input', e => {
   if (t.id === 'f_mcliente') { aggiornaCliInfoModulo(); return; }
   if (t.name && t.name.startsWith('u_')) { aggiornaRapporto(t); return; }
   if (t.id === 'cercaCantiere') { UI.cercaCant = t.value; const tmp = document.createElement('div'); tmp.innerHTML = rCantieri(); $('#listaCantieri').replaceWith(tmp.querySelector('#listaCantieri')); return; }
+  if (t.id === 'cercaCantCli' || t.id === 'cercaCantRiv') { const q = normNome(t.value); document.querySelectorAll('details.cantf').forEach(d => { d.hidden = !!q && !d.dataset.q.includes(q); }); return; }
   if (t.id === 'cercaCliente') {
     UI.cerca = t.value;
     const tmp = document.createElement('div'); tmp.innerHTML = rClienti();
@@ -6228,4 +6339,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 render();
 
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('pagati')) UI.pagAperti = e.target.open; }, true);
+document.addEventListener('toggle', e => { const d = e.target; if (!d.classList?.contains('cantf') || !d.dataset.cant) return; UI.cantAperti ||= new Set(); if (d.open) UI.cantAperti.add(d.dataset.cant); else UI.cantAperti.delete(d.dataset.cant); }, true);
 store.init().then(render);
