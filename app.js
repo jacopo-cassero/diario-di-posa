@@ -2266,7 +2266,7 @@ function render() {
   if (st.ruolo === 'dipendente') { $('#main').innerHTML = rDipendente(); hydrateFiles($('#main')); return; }
   if (st.ruolo === 'nessuno' || st.ruolo === 'sospeso') { $('#main').innerHTML = rSenzaAccesso(); return; }
   if (!GESTORE()) { $('#main').innerHTML = '<div class="empty" style="margin-top:20px">Caricamento…</div>'; return; }
-  setTimeout(() => ritiraFirmeLink(), 1500);
+  setTimeout(() => ritiraFirmeLink().then(() => archiviaRapportiAccettati()).catch(() => {}), 1500);
   let h = '';
   if (st.mode === 'demo') h += `<div class="notice">Modalità prova: i dati restano solo su questo dispositivo. Dopo il collegamento al database si sincronizzano su tutti i tuoi dispositivi.</div>`;
   if (st.error) h += `<div class="notice">${esc(st.error)}</div>`;
@@ -3224,6 +3224,40 @@ function segnaInviatoLink(f) {
   if (f.kind === 'preventivi' && (x.stato || 'bozza') === 'bozza') store.put('preventivi', x.id, { ...stripId(x), stato: 'inviato', dataInvio: x.dataInvio || TODAY });
   else if (['lavori', 'interventi'].includes(f.kind) && eConsuntivo(f.tipo, x) && ['da_cons', 'inv'].includes(x.amm || 'da_cons')) store.put(f.kind, x.id, { ...stripId(x), amm: 'acc' });
 }
+/** «Allega all'intervento / alla posa»: il PDF del rapporto va nei Documenti della scheda (sostituisce il rapporto non firmato di prima). */
+async function allegaRapporto(b) {
+  const f = pdfCorrente?.firma, x = f && recordFirma(f.kind, f.id); if (!x || !pdfCorrente.bytes) return;
+  if (store.st.mode === 'demo') { toast('In modalità prova i file non si salvano'); return; }
+  b.disabled = true; b.textContent = 'Allego…';
+  try {
+    const nome = pdfCorrente.file.name, path = await store.caricaFisso(`rapporti/${f.kind}-${f.id}-${Date.now().toString(36)}.pdf`, new Blob([pdfCorrente.bytes], { type: 'application/pdf' }));
+    const cur = recordFirma(f.kind, f.id);
+    const tenuti = (cur.allegati || []).filter(a => !(a.rapporto && !a.firmatario));
+    store.put(f.kind, f.id, { ...stripId(cur), allegati: [...tenuti, { nome, path, tipo: 'application/pdf', data: TODAY, rapporto: true }] });
+    b.textContent = '✓ Allegato'; toast(`Rapporto allegato: lo trovi nei Documenti ${f.kind === 'lavori' ? 'della posa' : 'dell\'intervento'}`);
+  } catch (e) { console.warn(e); b.disabled = false; b.textContent = 'Riprova ad allegare'; toast('Non sono riuscito ad allegarlo: controlla la rete'); }
+}
+/** Rapporto usato come consuntivo e accettato (dal rivenditore o col link): va nei Documenti della scheda ed esce dalla cartella «Rapporti di cantiere». */
+let archivioInCorso = false, ultimoArchivio = 0;
+async function archiviaRapportiAccettati() {
+  if (!GESTORE() || store.st.mode === 'demo' || !navigator.onLine || archivioInCorso || Date.now() - ultimoArchivio < 120000) return;
+  ultimoArchivio = Date.now();
+  const L = [...S.lavori.map(x => ['lavori', x]), ...S.interventi.map(x => ['interventi', x])].filter(([, x]) => x.consRap && x.esitoCons?.esito === 'accettato' && !x.rapArchiviato);
+  if (!L.length) return;
+  archivioInCorso = true;
+  try {
+    for (const [kind, x] of L.slice(0, 10)) {
+      const { data: righe, error } = await store.tabella('documenti_cliente').select('id,path,firma_path,titolo').like('id', `rap-${x.id}-%`);
+      if (error) continue;
+      const firmato = x.consFirmaRiv?.path || (righe || []).find(r => r.firma_path)?.firma_path, path = firmato || (righe || [])[0]?.path;
+      const cur = S[kind].find(y => y.id === x.id); if (!cur) continue;
+      const all = [...(cur.allegati || [])];
+      if (path && !all.some(a => a.path === path)) all.push({ nome: `${nomeDoc('Rapporto', rifDi(cur), cur.cliente)}${firmato ? ' - firmato' : ''}.pdf`, path, tipo: 'application/pdf', data: TODAY, rapporto: true, ...(firmato ? { firmatario: cur.esitoCons?.chi || '' } : {}) });
+      if ((righe || []).length) { const { error: e2 } = await store.tabella('documenti_cliente').delete().in('id', righe.map(r => r.id)); if (e2) continue; }
+      store.put(kind, x.id, { ...stripId(cur), allegati: all, rapArchiviato: TODAY });
+    }
+  } finally { archivioInCorso = false; }
+}
 /* Ritiro delle firme: per ogni documento firmato dal cliente creo il PDF firmato, lo salvo e lo attacco al suo documento. */
 let ritiroInCorso = false, ultimoRitiro = 0;
 async function ritiraFirmeLink(forza = false) {
@@ -3282,6 +3316,7 @@ function mostraPdf(bytes, nome, titolo, indietro, pub, firma = null) {
       <a class="btn ${share ? '' : 'primary'}" href="${pdfCorrente.url}" target="_blank" rel="noopener">Apri il PDF</a>
       <button type="button" class="btn" data-act="pdfDown">Scarica sul dispositivo</button>
     </div>
+    ${pdfCorrente.firma?.tipo === 'rapporto' && GESTORE() ? `<div class="row"><button type="button" class="btn" data-act="rapAllega">${svg('clip', 'i')} Allega ${pdfCorrente.firma.kind === 'lavori' ? 'alla posa' : 'all\'intervento'}</button></div>` : ''}
     <div id="linkBox" class="stack"></div>
     <div id="pubBox" class="stack"></div>`, null, { extra: indietro ? '<button type="button" class="btn" data-act="pdfBack">‹ Torna indietro</button>' : '' });
 }
@@ -6066,6 +6101,7 @@ document.addEventListener('click', async e => {
     case 'listinoIndietro': listinoIndietro(b); break;
     case 'condPrivScrivi': sheetCondPriv(); break;
     case 'linkFirmaCrea': creaLinkFirma(b); break;
+    case 'rapAllega': allegaRapporto(b); break;
     case 'linkFirmaAnnulla': { if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Annullo? Tocca di nuovo'; break; }
       const { error } = await store.tabella('link_firma').update({ annullato: true }).eq('id', id); toast(error ? 'Non sono riuscito ad annullarlo: riprova' : 'Link annullato: il cliente non può più firmare'); boxLinkFirma(); break; }
     case 'linkFirmaManda': if (navigator.share) navigator.share({ title: pdfCorrente?.firma?.titolo || 'Documento da firmare', text: `Le invio ${NOME_TIPO_FIRMA[pdfCorrente?.firma?.tipo] || 'il documento'} da firmare (il link vale 15 giorni):`, url: arg }).catch(() => {}); else { navigator.clipboard?.writeText(arg); toast('Link copiato'); } break;
