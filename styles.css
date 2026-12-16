@@ -730,3 +730,17 @@ body.noscroll{overflow:hidden}
 .riga-top .riga-sposta button:hover{background:var(--surface)}
 #righe .riga:first-child [data-act="rigaSu"],#righe .riga:last-child [data-act="rigaGiu"]{visibility:hidden}
 .riga.spostata{outline:2px solid var(--tape);outline-offset:1px;transition:outline-color .6s}
+/* tendine della scheda (pose e interventi) */
+details.tend{border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+details.tend>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;font-weight:700;cursor:pointer;min-height:46px}
+details.tend>summary::-webkit-details-marker{display:none}
+details.tend>summary .tend-t::before{content:"▸";display:inline-block;width:1.1em;color:var(--muted);transition:transform .15s}
+details.tend[open]>summary .tend-t::before{transform:rotate(90deg)}
+details.tend[open]>summary{border-bottom:1px solid var(--line)}
+details.tend>.tend-c{padding:10px 12px 12px}
+details.tend .fieldset{margin:0}
+.thumbs.big{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.thumbs.big img{width:100%;height:auto;aspect-ratio:1/1}
+.thumbwrap{position:relative}
+.thumbwrap .x{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:14px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:28px;padding:0}
+.thumbbtn{border:0;padding:0;background:none;display:block;width:100%}

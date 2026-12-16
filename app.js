@@ -3983,6 +3983,7 @@ const segnaModifica = e => {
   autoSporco = true; clearTimeout(autoT); autoT = setTimeout(salvaAuto, 1500);
 };
 document.addEventListener('input', segnaModifica, true);
+document.addEventListener('invalid', e => { const d = e.target.closest && e.target.closest('details'); if (d) d.open = true; }, true);
 document.addEventListener('change', segnaModifica, true);
 // prima di qualsiasi tasto dentro la scheda salvo quello che hai scritto (tranne «Elimina»)
 document.addEventListener('click', e => {
@@ -4017,6 +4018,28 @@ const matBox = (list, buy = false, title = 'Materiale usato') => `<div class="fi
 
 /* allegati: lista modificabile nel foglio aperto */
 let sheetFiles = [];
+/* Tendine della scheda: si apre solo quella che serve, ognuna dice quante cose contiene */
+const tend = (id, titolo, n, corpo, aperta = false) => `<details class="tend" id="t_${id}" ${aperta ? 'open' : ''}><summary><span class="tend-t">${titolo}</span><span class="chip" id="n_${id}" ${n ? '' : 'hidden'}>${n || ''}</span></summary><div class="stack tend-c">${corpo}</div></details>`;
+const fotoDelFoglio = () => sheetFiles.map((f, i) => [f, i]).filter(([f]) => eImmagine(f));
+const docDelFoglio = () => sheetFiles.map((f, i) => [f, i]).filter(([f]) => !eImmagine(f));
+const inputFile = (id, testo, accept = '') => `<label class="btn sm" for="${id}">${svg('clip')} ${testo}<input id="${id}" type="file" multiple ${accept ? `accept="${accept}"` : ''} style="position:absolute;width:1px;height:1px;opacity:0"></label>`;
+const fotoFoglioHtml = () => { const L = fotoDelFoglio(); return L.length ? `<div class="thumbs big">${L.map(([f, i], k) => `<div class="thumbwrap"><button type="button" class="thumbbtn" data-act="openFoto" data-arg="${k}" aria-label="Apri la foto"><img data-file="${esc(f.mini || f.path)}" alt=""></button><button type="button" class="x" data-act="rmFile" data-arg="${i}" aria-label="Togli la foto">×</button></div>`).join('')}</div>` : '<div class="small muted">Nessuna foto: aggiungile dal cantiere.</div>'; };
+const docFoglioHtml = () => { const L = docDelFoglio(); return L.length ? L.map(([f, i]) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="openFile" data-arg="${i}">${esc(f.nome)}</button><button type="button" class="x" data-act="rmFile" data-arg="${i}" aria-label="Togli allegato">×</button></div>`).join('') : '<div class="small muted">Preventivi, rapporti, schede tecniche, disegni. Massimo 50 MB per file.</div>'; };
+/** Le due tendine «Documenti» e «Foto» della scheda (allegati). */
+const tendineFile = () => tend('doc', 'Documenti', docDelFoglio().length, `<div class="files" id="filesDoc">${docFoglioHtml()}</div><div class="row">${inputFile('attach', 'Aggiungi documento')}</div>`)
+  + tend('foto', 'Foto', fotoDelFoglio().length, `<div id="filesFoto">${fotoFoglioHtml()}</div><div class="row">${inputFile('attachFoto', 'Aggiungi foto', 'image/*')}</div>`);
+function aggiornaFileFoglio() {
+  const d = $('#filesDoc'), f = $('#filesFoto'), l = $('#filesList');
+  if (d) d.innerHTML = docFoglioHtml(); if (f) { f.innerHTML = fotoFoglioHtml(); hydrateFiles(f); } if (l) l.innerHTML = filesHtml();
+  const nd = $('#n_doc'), nf = $('#n_foto');
+  if (nd) { nd.textContent = docDelFoglio().length || ''; nd.hidden = !docDelFoglio().length; }
+  if (nf) { nf.textContent = fotoDelFoglio().length || ''; nf.hidden = !fotoDelFoglio().length; }
+}
+/** «Da posare»: le voci del lavoro con le quantità (per sapere subito cosa c'è da montare). */
+const daPosareHtml = x => {
+  const v = (x.righe || []).filter(r => r && r.voce !== 'km' && r.voce !== 'sconto' && (r.unita || 'pz') === 'pz' && n2(r.qta));
+  return `<div class="small"><b>Da posare</b> <span class="muted">(dalle voci)</span>: ${v.length ? v.map(r => `${esc(num(n2(r.qta)))} × ${esc(r.descr || r.voce)}`).join(' · ') : '<span class="muted">nessuna voce a pezzo</span>'}</div>${n2(x.pezzi) ? `<div class="small"><b>Pezzi posati</b>: ${esc(num(n2(x.pezzi)))}</div>` : ''}`;
+};
 const filesBox = () => `<div class="fieldset"><div class="row between"><span class="fs-t">Allegati</span><label class="btn sm" for="attach">${svg('clip')} Aggiungi<input id="attach" type="file" multiple style="position:absolute;width:1px;height:1px;opacity:0"></label></div><div class="files" id="filesList">${filesHtml()}</div></div>`;
 const filesHtml = () => sheetFiles.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="openFile" data-arg="${i}">${esc(f.nome)}</button><button type="button" class="x" data-act="rmFile" data-arg="${i}" aria-label="Togli allegato">×</button></div>`).join('') || '<div class="small muted">Preventivi, foto del cantiere, schede tecniche. Massimo 50 MB per file.</div>';
 async function addFiles(list) {
@@ -4026,7 +4049,7 @@ async function addFiles(list) {
       const blob = file.type.startsWith('image/') ? await shrink(file, 2000) : file;
       const path = await store.uploadFile(blob, file.name);
       sheetFiles.push({ nome: file.name, path, tipo: file.type });
-      const el = $('#filesList'); if (el) el.innerHTML = filesHtml();
+      aggiornaFileFoglio();
     } catch (e) { toast(e.userMsg || 'Caricamento non riuscito'); }
   }
   toast('Allegati caricati');
@@ -4169,7 +4192,7 @@ function sheetLav(l, prefill) {
   const tariffa = righeOre[0] ? n2(righeOre[0].prezzo) : tariffaOraria();
   const notaVecchia = !l.note && !(l.righe || []).length && l.installato ? l.installato : '';
   openSheet(isNew ? 'Nuova posa' : 'Posa', `
-    ${modRivHtml(l, 'lavori')}${isNew ? '' : dalRivHtml('lavori', l)}${isNew || !GESTORE() ? '' : giornateTitHtml(l)}${isNew || !GESTORE() ? '' : diarioHtml('lavori', l)}
+    ${modRivHtml(l, 'lavori')}${isNew ? '' : dalRivHtml('lavori', l)}${isNew || !GESTORE() ? '' : giornateTitHtml(l)}${isNew || !GESTORE() ? '' : tend('diario', 'Il mio diario', (l.diario || []).length, diarioHtml('lavori', l))}
     ${l.preventivoId && isNew ? `<div class="notice small">Dal preventivo accettato: scegli la data e salva.</div>` : ''}
     ${campoCliente('cliente', 'Cliente', l.cliente, 'placeholder="Nome o impresa"')}
     <div id="sedeBox">${campoSede(l)}</div>
@@ -4181,8 +4204,9 @@ function sheetLav(l, prefill) {
     <div class="row between small"><span class="muted" id="giorniInfo"></span><label class="check small"><input type="checkbox" name="forse" id="f_forse" ${l.forse ? 'checked' : ''}> Data forse (non ancora sicura)</label><label class="check small" id="wrapFeriali" hidden><input type="checkbox" id="f_soloFeriali" name="soloFeriali" ${l.soloFeriali !== false ? 'checked' : ''}> Salta i giorni non lavorativi</label></div>
     ${F('Indirizzo cantiere', inp('indirizzo', l.indirizzo, 'text', 'placeholder="Via, civico, comune"'))}
     ${campiTel(l)}
-    ${isNew && l.preventivoId ? '' : boxPrevLavoro(l, 'lavori')}
     ${campoSquadra(l)}
+    ${tend('lav', 'Lavoro e voci', (l.righe || []).filter(r => r && r.voce !== 'km').length, `
+    ${isNew && l.preventivoId ? '' : boxPrevLavoro(l, 'lavori')}
     ${F('Calcolo della giornata', sel('calcolo', [['pezzo', 'A pezzo · voci del listino'], ['ore', 'A ore · tariffa oraria']], calcolo))}
     <div class="g3">
       ${F('Ore impiegate', inp('ore', l.ore, 'number'))}
@@ -4195,14 +4219,14 @@ function sheetLav(l, prefill) {
     <label class="check urgcheck"><input type="checkbox" id="f_urgApp" name="urgApp" ${l.urgenzaApplicata ? 'checked' : ''}> Posa urgente: maggiorazione urgenza ${num(LIST().urgenzaPct)}%</label>
     <div id="modoPezzo" ${calcolo === 'ore' ? 'hidden' : ''}>${righeBox(calcolo === 'ore' ? [] : KM.altre, 'lav')}</div>
     <div class="notice small" id="modoOre" ${calcolo === 'ore' ? '' : 'hidden'}>Importo = ore impiegate × tariffa oraria (+ urgenza) + trasferta.</div>
-    <div id="stimaMat" class="panel stack" hidden></div>
-    ${matBox(l.materiali)}
-    ${F('Situazione', sel('amm', AMM.map(a => [a[0], a[1]]), l.amm || 'da_cons'))}
-    ${boxNoteSospesi({ ...l, note: l.note || notaVecchia })}
-    <div class="fieldset"><span class="fs-t">Cartella</span>
+    ${F('Situazione', sel('amm', AMM.map(a => [a[0], a[1]]), l.amm || 'da_cons'))}`, isNew)}
+    ${tend('mat', 'Materiale', (l.materiali || []).filter(m => m?.nome).length, `${daPosareHtml(l)}<div id="stimaMat" class="panel stack" hidden></div>${matBox(l.materiali)}`)}
+    ${tendineFile()}
+    ${tend('note', 'Note e cose da completare', sospesiAperti(l).length + ((l.note || notaVecchia) ? 1 : 0), boxNoteSospesi({ ...l, note: l.note || notaVecchia }), !!(l.note || notaVecchia || sospesiAperti(l).length))}
+    ${tend('cart', 'Cartella di lavoro', 0, `<div class="fieldset"><span class="fs-t">Cartella</span>
       <div class="g2">${F('Cartella di lavoro', sel('cartellaId', [['', 'Nessuna'], ...S.cartelle.map(c => [c.id, c.nome])], l.cartellaId || ''))}${F('Link cartella del cantiere', inp('cartellaUrl', l.cartellaUrl, 'url', 'placeholder="https://www.icloud.com/…"'))}</div>
     </div>
-    ${filesBox()}
+    `)}
   `, async fd => {
     const mats = readMats(fd);
     const modo = fd.get('calcolo');
@@ -4278,7 +4302,7 @@ function sheetInt(i, day, prefill) {
   const isNew = !i; i = i || { data: TODAY, dataProg: day || '', stato: day ? 'programmato' : 'aperto', urgenza: 'normale', amm: 'da_cons', ...(prefill || {}) };
   sheetFiles = [...(i.allegati || [])];
   openSheet(isNew ? 'Nuovo intervento' : 'Intervento', `
-    ${modRivHtml(i, 'interventi')}${isNew ? '' : dalRivHtml('interventi', i)}${isNew || !GESTORE() ? '' : diarioHtml('interventi', i)}
+    ${modRivHtml(i, 'interventi')}${isNew ? '' : dalRivHtml('interventi', i)}${isNew || !GESTORE() ? '' : tend('diario', 'Il mio diario', (i.diario || []).length, diarioHtml('interventi', i))}
     ${campoCliente('cliente', 'Cliente', i.cliente)}
     <div id="sedeBox">${campoSede(i)}</div>
     <div class="cliline small" id="cliInfo"></div>
@@ -4287,22 +4311,23 @@ function sheetInt(i, day, prefill) {
     ${campiTel(i, '', 'Telefono')}
     ${F('Indirizzo', inp('indirizzo', i.indirizzo))}
     ${campoSquadra(i)}
-    ${boxPrevLavoro(i, 'interventi')}
     ${F('Problema / lavoro da fare', `<textarea id="f_descrizione" name="descrizione" placeholder="Es. regolazione anta che non chiude, sostituzione guarnizione">${esc(i.descrizione || '')}</textarea>`)}
-    ${boxNoteSospesi(i)}
     <div class="g2">${F('Urgenza', sel('urgenza', URG.map(u => [u[0], u[1]]), i.urgenza || 'normale'))}${F('Stato', sel('stato', STATI.map(s => [s[0], s[1]]), i.stato || 'aperto'))}</div>
     <label class="check small"><input type="checkbox" name="forse" id="f_forse" ${i.forse ? 'checked' : ''}> Data forse (non ancora sicura)</label>
     <div class="g2">${F('Data richiesta', inp('data', i.data, 'date'))}${F('Data intervento', inp('dataProg', i.dataProg, 'date'))}</div>
     ${visiteDi(i).length ? `<div class="small muted">Già passato: ${visiteDi(i).map(v => `<b>${fmtD(v.data, { day: 'numeric', month: 'short', year: 'numeric' })}</b>${v.nota ? ' (' + esc(v.nota) + ')' : ''}`).join(', ')} — lavoro non finito, riprogrammato.</div>` : ''}
     <div class="row" id="togliDataRow" ${i.dataProg ? '' : 'hidden'}><button type="button" class="btn sm" data-act="togliData">${svg('cal', 'i')} Togli la data: rimetti «Da programmare»</button></div>
     ${campoOrario(i, 'int')}
+    ${tend('lav', 'Lavoro e voci', (i.righe || []).filter(r => r && r.voce !== 'km').length, `
+    ${boxPrevLavoro(i, 'interventi')}
     <div class="g2">${F('Costo al cliente €', inp('costo', i.costo, 'number'))}${F('Ore', inp('ore', i.ore, 'number'))}</div>
     ${impHint()}
     ${kmBox(separaKm(i.righe).km, separaKm(i.righe).euro)}
     ${righeBox(separaKm(i.righe).altre, 'int', { urgenza: i.urgenzaApplicata ?? (i.urgenza && i.urgenza !== 'normale') })}
-    ${matBox(i.materiali)}
-    ${F('Situazione', sel('amm', AMM.map(a => [a[0], a[1]]), i.amm || 'da_cons'))}
-    ${filesBox()}
+    ${F('Situazione', sel('amm', AMM.map(a => [a[0], a[1]]), i.amm || 'da_cons'))}`, isNew)}
+    ${tend('mat', 'Materiale', (i.materiali || []).filter(m => m?.nome).length, `${daPosareHtml(i)}${matBox(i.materiali)}`)}
+    ${tendineFile()}
+    ${tend('note', 'Note e cose da completare', sospesiAperti(i).length + (i.note ? 1 : 0), boxNoteSospesi(i), !!(i.note || sospesiAperti(i).length))}
   `, async fd => {
     const mats = readMats(fd);
     const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles };
@@ -5898,7 +5923,8 @@ document.addEventListener('click', async e => {
     case 'matProd': UI.matProd = arg; render(); break;
     case 'addrow': $('#matrows').insertAdjacentHTML('beforeend', matRow({}, arg === 'buy')); break;
     case 'rmrow': { const rows = $('#matrows'); if (rows.children.length > 1) b.parentElement.remove(); else b.parentElement.querySelectorAll('input').forEach(i => i.value = ''); break; }
-    case 'rmFile': sheetFiles.splice(+arg, 1); $('#filesList').innerHTML = filesHtml(); break;
+    case 'rmFile': sheetFiles.splice(+arg, 1); aggiornaFileFoglio(); break;
+    case 'openFoto': { const L = fotoDelFoglio().map(([f]) => ({ path: f.path, nome: f.nome })); apriFoto(L, +arg || 0); break; }
     case 'openFile': openFile(sheetFiles[+arg].path); break;
     case 'openPath': openFile(arg); break;
     case 'copy': { const t = $('#consTxt').textContent; try { await navigator.clipboard.writeText(t); toast('Testo copiato'); } catch { const r = document.createRange(); r.selectNodeContents($('#consTxt')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); toast('Testo selezionato: copialo'); } break; }
@@ -6076,7 +6102,7 @@ document.addEventListener('change', e => {
   if (t.id === 'f_stato' && $('#f_dataProg') && t.value === 'aperto' && $('#f_dataProg').value) { $('#f_dataProg').value = ''; const r = $('#togliDataRow'); if (r) r.hidden = true; toast('Data tolta: resta in «Da programmare»'); }
   if (t.id === 'f_dataProg' && $('#f_stato')) { const r = $('#togliDataRow'); if (r) r.hidden = !t.value; if (t.value && $('#f_stato').value === 'aperto') $('#f_stato').value = 'programmato'; if (!t.value && $('#f_stato').value === 'programmato') $('#f_stato').value = 'aperto'; }
   if (t.classList?.contains('intChk') && UI.intSel) { const d = $('#intSelData')?.value; UI.intSel[t.checked ? 'add' : 'delete'](t.dataset.id); render(); if (d && $('#intSelData')) $('#intSelData').value = d; return; }
-  if (t.id === 'attach') { const fs = [...(t.files || [])]; t.value = ''; addFiles(fs); return; }
+  if (t.id === 'attach' || t.id === 'attachFoto') { const fs = [...(t.files || [])]; t.value = ''; addFiles(fs); return; }
   if (['f_oraInizio', 'f_oraFine', 'f_tuttoGiorno'].includes(t.id)) setTimeout(disegnaOrariGiorni, 0);
   if (t.id === 'f_cliente' && $('#sedeBox')) { const cur = $('#f_sede')?.value || ''; $('#sedeBox').innerHTML = campoSede({ sede: cur }, t.value, null); }
   if (t.id === 'f_perLavoro') { const n = t.closest('.g2')?.nextElementSibling; if (n?.classList.contains('small')) n.textContent = `Quando è accettato, finisce da solo tra ${t.value === 'intervento' ? 'gli interventi' : 'le pose'} da programmare.`; }
