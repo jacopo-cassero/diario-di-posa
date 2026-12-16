@@ -1219,8 +1219,8 @@ function voceCantRiv(l, n) {
   const st = l.fatto ? ['ok', pos ? 'Eseguita' : 'Completato'] : !l.data ? ['warn', 'Da programmare'] : l.data > TODAY ? ['in', 'In programma'] : ['warn', 'In corso'];
   const { foto, altri } = allegatiInst(l), rif = `data-id="${esc(l.id)}" data-kind="${esc(l.kind)}"`;
   const voci = (l.voci || []).filter(v => v && v.descr), mats = (l.materiali || []).filter(m => m && m.nome);
-  return `<div class="cantvoce ${!l.data || l.data > TODAY ? 'futuro' : ''}">
-    <div class="row between"><span><b>${pos ? (l.forse ? 'Posa (in forse)' : 'Posa') : 'Intervento ' + n}</b> <span class="small muted">· ${esc(quando)}</span></span><span class="chip ${st[0]}">${st[1]}</span></div>
+  return `<details class="cantvoce cantv ${!l.data || l.data > TODAY ? 'futuro' : ''}" data-cant="v:${esc(l.id)}" ${UI.cantAperti?.has('v:' + l.id) ? 'open' : ''}>
+    <summary><span class="cv-t"><b>${pos ? (l.forse ? 'Posa (in forse)' : 'Posa') : 'Intervento ' + n}</b> <span class="small muted">· ${esc(quando)}</span></span><span class="chip ${st[0]}">${st[1]}</span></summary><div class="stack cv-c">
     ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}
     ${voci.length ? `<ul class="oggivoci small">${voci.map(v => `<li><span>${esc(v.descr)}</span>${n2(v.qta) ? `<b class="num">${num(v.qta, n2(v.qta) % 1 ? 2 : 0)}${v.unita && v.unita !== 'pz' ? ' ' + esc(v.unita) : ''}</b>` : ''}</li>`).join('')}</ul>` : ''}
     ${mats.length ? `<div class="small muted">Materiale: ${mats.map(m => esc(m.nome) + (n2(m.qta) ? ' ' + esc(num(n2(m.qta))) : '')).join(' · ')}</div>` : ''}
@@ -1229,7 +1229,7 @@ function voceCantRiv(l, n) {
     ${foto.length ? `<div class="thumbs">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="rivAllFoto" ${rif} data-arg="${i}" aria-label="Apri la foto ${i + 1}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
     ${altri.length ? `<div class="files">${altri.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="rivAllFile" ${rif} data-arg="${i}">${esc(f.nome || 'Documento')}</button></div>`).join('')}</div>` : ''}
     <div class="row"><button type="button" class="btn sm" data-act="rivLav" data-id="${esc(l.id)}" data-arg="${esc(l.kind)}">Apri la scheda</button></div>
-  </div>`;
+  </div></details>`;
 }
 function rRivCantieri() {
   if (!RIV.carico) { caricaRiv(); return `<div class="empty">Caricamento dei cantieri…</div>`; }
@@ -5169,8 +5169,8 @@ function voceCantiere(it, n, c) {
   const vis = pos ? [] : visiteDi(x), sosp = sospesiAperti(x);
   const all = (x.allegati || []).filter(f => f?.path), foto = all.filter(eImmagine), doc = all.filter(f => !eImmagine(f));
   const futuro = pos ? x.data > TODAY : !x.dataProg || x.dataProg > TODAY;
-  return `<div class="cantvoce ${futuro ? 'futuro' : ''}">
-    <div class="row between"><span><b>${titolo}</b> <span class="small muted">· ${esc(quando)}</span></span>${st[1] ? `<span class="chip ${st[0]}">${esc(st[1])}</span>` : ''}</div>
+  return `<details class="cantvoce cantv ${futuro ? 'futuro' : ''}" data-cant="v:${esc(x.id)}" ${UI.cantAperti?.has('v:' + x.id) ? 'open' : ''}>
+    <summary><span class="cv-t"><b>${titolo}</b> <span class="small muted">· ${esc(quando)}</span></span>${st[1] ? `<span class="chip ${st[0]}">${esc(st[1])}</span>` : ''}</summary><div class="stack cv-c">
     ${it.tramite || (c && x.cliente && normNome(x.cliente) !== normNome(c.nome)) ? `<div class="small muted">Per ${esc(x.cliente)}</div>` : ''}
     ${cosa ? `<div class="small prewrap">${esc(cosa)}</div>` : ''}
     ${righe.length ? `<ul class="oggivoci small">${righe.map(r => `<li><span>${esc(r.descr || r.nome)}</span>${n2(r.qta) ? `<b class="num">${num(r.qta, n2(r.qta) % 1 ? 2 : 0)}${r.unita && r.unita !== 'pz' ? ' ' + esc(r.unita) : ''}</b>` : ''}</li>`).join('')}</ul>` : ''}
@@ -5183,7 +5183,7 @@ function voceCantiere(it, n, c) {
     ${foto.length ? `<div class="thumbs">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="chiusoFoto" data-arg="${it.kind}" data-id="${esc(x.id)}" data-n="${i}" aria-label="Apri la foto ${i + 1}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
     ${doc.length ? `<div class="files">${doc.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="chiusoFile" data-arg="${it.kind}" data-id="${esc(x.id)}" data-n="${i}">${esc(f.nome || 'Documento')}</button></div>`).join('')}</div>` : ''}
     <div class="row"><button type="button" class="btn sm" data-act="${pos ? 'editLav' : 'editInt'}" data-id="${esc(x.id)}">Apri la scheda</button></div>
-  </div>`;
+  </div></details>`;
 }
 function riassuntoCant(g) {
   const pose = g.items.filter(it => it.kind === 'lavori').length, ints = g.items.length - pose;
@@ -5207,7 +5207,7 @@ function htmlCantieriCliente(c, CANT) {
   };
   return `<div class="row"><button class="btn sm primary" data-act="cliLav" type="button">+ Posa</button><button class="btn sm" data-act="cliInt" type="button">+ Intervento</button><button class="btn sm dark" data-act="cliCal" type="button">${svg('cal', 'i')} Calendario</button></div>
     ${CANT.length > 5 ? `<label class="f"><span class="sr">Cerca un cantiere</span><input id="cercaCantCli" type="search" placeholder="Cerca per cliente finale o indirizzo…" autocomplete="off"></label>` : ''}
-    <div class="small muted">${CANT.length ? `${CANT.length} ${CANT.length === 1 ? 'cantiere' : 'cantieri'}: apri una cartella per vedere la posa e gli interventi, con quello che è stato fatto ogni volta.` : ''}</div>
+    <div class="small muted">${CANT.length ? `${CANT.length} ${CANT.length === 1 ? 'cantiere' : 'cantieri'}: apri una cartella e poi la posa o l'intervento che ti interessa.` : ''}</div>
     <div class="stack" id="cantCli">${CANT.map(cartella).join('') || '<div class="small muted">Ancora nessun cantiere.</div>'}</div>`;
 }
 /** Persona di riferimento del cliente. */
@@ -6339,5 +6339,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 render();
 
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('pagati')) UI.pagAperti = e.target.open; }, true);
-document.addEventListener('toggle', e => { const d = e.target; if (!d.classList?.contains('cantf') || !d.dataset.cant) return; UI.cantAperti ||= new Set(); if (d.open) UI.cantAperti.add(d.dataset.cant); else UI.cantAperti.delete(d.dataset.cant); }, true);
+document.addEventListener('toggle', e => { const d = e.target; if (!(d.classList?.contains('cantf') || d.classList?.contains('cantv')) || !d.dataset.cant) return; UI.cantAperti ||= new Set(); if (d.open) UI.cantAperti.add(d.dataset.cant); else UI.cantAperti.delete(d.dataset.cant); }, true);
 store.init().then(render);

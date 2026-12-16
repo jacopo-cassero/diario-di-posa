@@ -748,7 +748,12 @@ details.tend .fieldset{margin:0}
 /* cartelle dei cantieri */
 details.cantf>summary .tend-t{display:flex;align-items:center;gap:6px;min-width:0}
 details.cantf>summary .tend-t .i{flex:none}
-.cantvoce{border-left:3px solid var(--ok,#3a8f5c);padding:6px 0 6px 10px;display:flex;flex-direction:column;gap:6px}
-.cantvoce.futuro{border-left-color:var(--line)}
-.cantvoce+.cantvoce{border-top:1px dashed var(--line);padding-top:10px}
+.cantvoce{border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:10px;background:var(--surface)}
+.cantvoce.futuro{border-left-color:var(--warn)}
+.cantvoce>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;min-height:44px}
+.cantvoce>summary::-webkit-details-marker{display:none}
+.cantvoce>summary .cv-t::before{content:"▸";display:inline-block;width:1em;color:var(--muted);transition:transform .15s}
+.cantvoce[open]>summary .cv-t::before{transform:rotate(90deg)}
+.cantvoce[open]>summary{border-bottom:1px solid var(--line)}
+.cantvoce>.cv-c{padding:8px 12px 12px;gap:6px}
 .cantvoce .thumbs img{width:72px;height:72px;object-fit:cover;border-radius:8px}
