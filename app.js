@@ -497,6 +497,19 @@ function notaInstHtml(l) {
     ${altri.length ? `<div class="files">${altri.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="rivAllFile" ${rif} data-arg="${i}">${esc(f.nome || 'File')}</button></div>`).join('')}</div>` : ''}
   </div>`;
 }
+/** Scheda del rivenditore a tendine: documenti e foto dell'installatore (anteprime grandi, si aprono a schermo intero), i suoi file, le note. */
+function tendineRiv(l) {
+  const { foto, altri } = allegatiInst(l), mats = (l.materiali || []).filter(m => m && m.nome);
+  const rif = `data-id="${esc(l.id)}" data-kind="${esc(l.kind)}"`;
+  const note = [l.note ? `<div><div class="small muted">Dall'installatore</div><div class="small prewrap">${esc(l.note)}</div></div>` : '',
+    l.noteRiv ? `<div><div class="small muted">Le tue note per l'installazione</div><div class="small prewrap">${esc(l.noteRiv)}</div></div>` : '',
+    (l.sospesi || []).length ? `<div class="sospcard"><b>Da completare</b><ul>${l.sospesi.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''].filter(Boolean);
+  return tend('rdoc', 'Documenti', altri.length, altri.length ? `<div class="files">${altri.map((f, i) => `<div class="file">${svg('doc', 'i')}<button type="button" class="open" data-act="rivAllFile" ${rif} data-arg="${i}">${esc(f.nome || 'File')}</button></div>`).join('')}</div>` : '<div class="small muted">Nessun documento dall\'installatore.</div>', altri.length > 0)
+    + tend('rfoto', 'Foto', foto.length, foto.length ? `<div class="thumbs big">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="rivAllFoto" ${rif} data-arg="${i}" aria-label="Apri la foto ${i + 1} di ${foto.length}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div><div class="small muted">Tocca una foto per vederla a schermo intero.</div>` : '<div class="small muted">Nessuna foto dall\'installatore.</div>', foto.length > 0)
+    + tend('rmiei', 'Le tue foto e i tuoi documenti', 0, fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' || soloGuarda() ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id, titolo: 'Caricati da te' }))
+    + (mats.length ? tend('rmat', 'Materiale', mats.length, `<div class="small">${mats.map(m => esc(m.nome) + (n2(m.qta) ? ' ' + esc(num(n2(m.qta))) : '')).join(' · ')}</div>`) : '')
+    + (note.length ? tend('rnote', 'Note e cose da completare', note.length, note.join(''), true) : '');
+}
 const trovaLavRiv = (id, kind) => [...(RIV.lavori || []), ...(RIV.daProg || [])].find(x => x.id === id && x.kind === kind);
 /** Chi può correggere: gli interventi sempre (anche fatti o da programmare), le pose solo finché sono da fare. */
 const puoModRiv = l => RIV.lavModOk !== false && !soloGuarda() && l.stato !== 'annullato' && (l.kind === 'interventi' || lavDaFare(l));
@@ -536,13 +549,10 @@ function sheetLavRiv(l, modifica = false) {
         <div><div class="small muted">Telefono</div>${telefoni(l).length ? `<div class="links">${telLinks(l)}</div>` : '—'}</div>
         ${l.modificato ? `<div class="small muted">Dati corretti da te il ${quandoMod(l.modificato)}</div>` : ''}
       </div>
-      ${fileCantHtml([[store.uid(), chiaveCantRiv(l)]], { agg: l.stato === 'annullato' || soloGuarda() ? '' : chiaveCantRiv(l), tipo: l.kind, lavoro: l.id })}
       ${(l.voci || []).length || l.cosa ? `<div class="fieldset"><span class="fs-t">${l.kind === 'lavori' ? 'Cosa si posa' : 'Cosa si fa'}</span>
         ${(l.voci || []).length ? `<ul class="small">${l.voci.map(v => `<li>${v.qta != null && v.qta !== '' ? esc(num(n2(v.qta))) + (v.unita && v.unita !== 'pz' ? ' ' + esc(v.unita) : '') + ' × ' : ''}${esc(v.descr || '')}</li>`).join('')}</ul>` : ''}
         ${l.cosa ? `<div class="small prewrap">${esc(l.cosa)}</div>` : ''}</div>` : ''}
-      ${notaInstHtml(l)}
-      ${l.noteRiv ? `<div class="fieldset"><span class="fs-t">Le tue note per l'installazione</span><div class="small prewrap">${esc(l.noteRiv)}</div></div>` : ''}
-      ${(l.sospesi || []).length ? `<div class="sospcard"><b>Da completare</b><ul>${l.sospesi.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
+      ${tendineRiv(l)}
       ${puo && l.stato !== 'annullato' && (l.kind === 'interventi' ? (l.data || '') > TODAY : l.data > TODAY || (l.dataFine || '') > TODAY) ? giornateRivHtml(l) : ''}
       ${l.daProgrammare && !soloGuarda() && !intDataChiesta(l.id) ? `<button class="btn primary" data-act="rivPerInt" data-id="${esc(l.id)}" type="button">${svg('cal', 'i')} Scegli la data</button>` : ''}
       ${l.daProgrammare && intDataChiesta(l.id) ? '<div class="small muted">Hai già chiesto una data: aspetta che la confermi.</div>' : ''}
@@ -1468,7 +1478,7 @@ function fileCantHtml(src, { agg = '', tipo = '', lavoro = '', titolo = 'Foto e 
 }
 function fileCantDentro(box, foto, doc) {
   const agg = box.dataset.agg, mio = !!agg, puoTogliere = mio || !!box.dataset.togli || GESTORE();
-  return `${foto.length ? `<div class="small muted">Foto (${foto.length})</div><div class="thumbs">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="fcFoto" data-arg="${i}" aria-label="Apri la foto ${i + 1} di ${foto.length}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
+  return `${foto.length ? `<div class="small muted">Foto (${foto.length})</div><div class="thumbs big">${foto.map((f, i) => `<button type="button" class="thumbbtn" data-act="fcFoto" data-arg="${i}" aria-label="Apri la foto ${i + 1} di ${foto.length}"><img data-file="${esc(f.mini || f.path)}" alt=""></button>`).join('')}</div>` : ''}
     ${doc.length ? `<div class="small muted">${box.dataset.solodoc ? 'File' : 'Documenti'} (${doc.length})</div><div class="stack doclist">${doc.map(d => `<div class="docrow"><button type="button" class="linkbtn" data-act="fcDoc" data-arg="${esc(d.path)}" data-nome="${esc(d.nome)}">${svg(iconaFile(d.nome), 'i')} ${esc(d.nome)}</button>${puoTogliere ? `<button type="button" class="iconbtn sm" data-act="fcDocTogli" data-arg="${esc(d.path)}" aria-label="Elimina ${esc(d.nome)}">×</button>` : ''}</div>`).join('')}</div>` : ''}
     ${!foto.length && !doc.length ? `<div class="small muted">${esc(box.dataset.vuoto || (mio ? 'Aggiungi le foto del cantiere e i documenti utili per la posa: documenti di trasporto, rilievo misure, progetti…' : 'Nessuna foto o documento.'))}</div>` : ''}
     ${mio ? `<div class="row">${!box.dataset.solodoc && foto.length < MAX_FOTO_CANT ? `<label class="btn sm">${svg('cam', 'i')} Aggiungi foto<input type="file" class="fcFotoIn" accept="image/*" multiple hidden></label>` : ''}${doc.length < MAX_DOC_CANT ? `<label class="btn sm">${svg('doc', 'i')} Aggiungi documenti<input type="file" class="fcDocIn" accept="${ACCETTA_DOC}" multiple hidden></label>` : ''}</div>` : ''}`;
