@@ -3564,8 +3564,6 @@ function salvaModuloU(fd) {
   const dip = !GESTORE() && store.st.mode !== 'demo';
   const d = { ...stripId(mod), modelloId: m.id, ufficiale: true, titolo: m.nome, valori, toccati, cliente, clienteId: cliente && !dip ? assicuraCliente(cliente) : '',
     stato: firme.every(f => valori[f.n]) ? 'firmato' : 'bozza', data: valori.data_intervento || valori.data_fine || valori.data_collaudo || valori.data || mod.data || TODAY };
-  // senza lavoro collegato: lo collego al cantiere con lo stesso indirizzo (così finisce nella cartella del rivenditore)
-  if (!d.ref?.id && !dip) { const ind = indValido(indModulo(d)); const x = ind && [...S.lavori.map(y => ['lavori', y]), ...S.interventi.map(y => ['interventi', y])].filter(([, y]) => y.stato !== 'annullato' && indValido(y.indirizzo) === ind).sort((a, b) => String(b[1].data || '').localeCompare(String(a[1].data || '')))[0]; if (x) d.ref = { kind: x[0], id: x[1].id }; }
   let id;
   if (dip) {
     id = mod.id || (crypto.randomUUID ? crypto.randomUUID() : 'm' + Date.now().toString(36));
@@ -5123,34 +5121,50 @@ function rCliente(c) {
 /* ===== Cartelle dei cantieri nella scheda del cliente =====
    Un cantiere = stesso indirizzo e stesso riferimento (cliente finale); un intervento nato da una posa (cantiereId) va nella cartella della posa.
    Dentro: la posa, poi Intervento 1, 2, 3… con quello che è stato fatto ogni volta. */
-/* Un cantiere = stesso indirizzo, anche se il cliente finale è scritto in modo diverso (Rocca / Claudia Rocca, Giova Paola / Vendrame).
-   Senza indirizzo conta il riferimento. Un intervento nato da una posa (cantiereId) va nella cartella della posa. */
+/* Un cantiere = la scheda del lavoro e quello che nasce da lì (interventi con cantiereId, moduli collegati).
+   Due lavori diversi vanno insieme solo con lo stesso indirizzo E lo stesso cliente finale («Rocca» = «Claudia Rocca»):
+   in via Mazzini 30 il cantiere Rossi e il cantiere Bianchi restano due cartelle. */
 const normInd = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const indValido = s => { const n = normInd(s); return n.length >= 6 && /\d/.test(n) ? n : ''; };
-const chiaveCant = x => indValido(x.indirizzo) || (normNome(rifDi(x)) ? 'r:' + normNome(rifDi(x)) : 'x:' + x.id);
 const indModulo = m => m?.valori?.indirizzo_cantiere || m?.valori?.indirizzo || m?.valori?.cantiere || '';
+/** Stesso cliente finale: uguale, oppure uno contiene l'altro a parole intere (Rocca / Claudia Rocca). */
+function stessoRif(a, b) {
+  a = normInd(a); b = normInd(b); if (!a || !b) return false; if (a === b) return true;
+  const [corto, lungo] = a.length < b.length ? [a, b] : [b, a];
+  return corto.length >= 3 && (' ' + lungo + ' ').includes(' ' + corto + ' ');
+}
 function raggruppaCantieri(L, posaDi = () => null) {
-  const G = new Map();
-  for (const it of L) { const p = it.kind === 'interventi' && it.x.cantiereId ? posaDi(it.x.cantiereId) : null; const k = chiaveCant(p || it.x); if (!G.has(k)) G.set(k, []); G.get(k).push(it); }
-  // senza indirizzo: se un solo cantiere ha lo stesso riferimento, va lì
-  for (const k of [...G.keys()]) {
-    if (!k.startsWith('r:')) continue;
-    const rif = k.slice(2), cand = [...G.keys()].filter(j => j !== k && G.get(j).some(it => normNome(rifDi(it.x)) === rif));
-    if (cand.length === 1) { G.get(cand[0]).push(...G.get(k)); G.delete(k); }
+  const gruppi = [];
+  const ord = [...L].sort((a, b) => (a.kind === 'lavori' ? 0 : 1) - (b.kind === 'lavori' ? 0 : 1));
+  for (const it of ord) {
+    const p = it.kind === 'interventi' && it.x.cantiereId ? posaDi(it.x.cantiereId) || { id: it.x.cantiereId } : null;
+    const base = p && (p.indirizzo !== undefined || L.some(q => q.x.id === p.id)) ? p : it.x;
+    const ind = indValido(base.indirizzo), rif = rifDi(base) || rifDi(it.x);
+    let g = p && gruppi.find(q => q.ids.has(p.id));
+    if (!g && ind) {
+      const qui = gruppi.filter(q => q.ind === ind);
+      g = rif ? qui.find(q => q.rifs.some(r => stessoRif(r, rif))) || (qui.length === 1 && !qui[0].rifs.length ? qui[0] : null) : qui.length === 1 ? qui[0] : null;
+    }
+    if (!g && !ind && rif) { const qui = gruppi.filter(q => q.rifs.some(r => stessoRif(r, rif))); if (qui.length === 1) g = qui[0]; }
+    if (!g) { g = { key: 'g:' + (base.id || it.x.id), ind, rifs: [], ids: new Set(), items: [] }; gruppi.push(g); }
+    g.items.push(it); g.ids.add(it.x.id); if (p?.id) g.ids.add(p.id);
+    if (!g.ind && ind) g.ind = ind;
+    if (rif && !g.rifs.some(r => normInd(r) === normInd(rif))) g.rifs.push(rif);
   }
+  const G = new Map(gruppi.map(g => [g.key, g.items]));
   const dataIt = it => it.kind === 'lavori' ? it.x.data || '' : it.x.dataProg || '';
   return [...G.entries()].map(([key, items]) => {
     items.sort((a, b) => (dataIt(a) || '9999').localeCompare(dataIt(b) || '9999') || (a.kind === 'lavori' ? -1 : 1));
-    const rifs = []; items.forEach(it => { const r = rifDi(it.x); if (r && !rifs.some(q => normNome(q) === normNome(r) || normNome(q).includes(normNome(r)) || normNome(r).includes(normNome(q)))) rifs.push(r); });
+    const rifs = []; items.forEach(it => { const r = rifDi(it.x); if (r && !rifs.some(q => stessoRif(q, r))) rifs.push(r); });
     const conInd = items.find(it => String(it.x.indirizzo || '').trim());
     const date = items.map(dataIt).filter(Boolean).sort();
     return { key, items, rif: rifs.join(' / '), indirizzo: conInd ? String(conInd.x.indirizzo).trim() : '', ultimo: date.filter(d => d <= TODAY).pop() || '', prossimo: date.find(d => d > TODAY) || '', daProg: items.some(it => it.kind === 'interventi' && !it.x.dataProg && !['completato', 'annullato'].includes(it.x.stato)) };
   }).sort((a, b) => (b.prossimo || b.daProg ? 1 : 0) - (a.prossimo || a.daProg ? 1 : 0) || String(b.ultimo || b.prossimo).localeCompare(String(a.ultimo || a.prossimo)));
 }
-/** I moduli (consenso foto e video, verbali…) di un cantiere: collegati a uno dei suoi lavori o scritti con lo stesso indirizzo. */
+/** I moduli (consenso foto e video, verbali…) fatti da una delle schede del cantiere. */
 function moduliDelCant(g) {
-  const ids = new Set(g.items.map(it => it.x.id)), ind = g.key.startsWith('r:') || g.key.startsWith('x:') ? '' : g.key;
-  return S.moduli.filter(m => m && (ids.has(m.ref?.id) || (ind && indValido(indModulo(m)) === ind))).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')));
+  const ids = new Set(g.items.map(it => it.x.id));
+  return S.moduli.filter(m => m && ids.has(m.ref?.id)).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')));
 }
 /** Le giornate in cui sei stato davvero in quel lavoro (fino a oggi). */
 function giorniFattiDi(it) {
@@ -5165,10 +5179,11 @@ function cantieriCliente(c, k) {
   // il cliente finale: i lavori fatti per lui tramite un rivenditore o un'impresa
   const tramite = !nome ? [] : [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))]
     .filter(({ x }) => normNome(rifDi(x)) === nome && x.clienteId !== c.id && normNome(x.cliente) !== nome).map(it => ({ ...it, tramite: true }));
-  // stesso indirizzo dei suoi lavori, della sua scheda o dei suoi moduli: è lo stesso cantiere anche se il lavoro è a nome di un altro
-  const indSuoi = new Set([...suoi.map(it => it.x.indirizzo), c.indirizzo, ...k.mod.map(indModulo)].map(indValido).filter(Boolean));
-  const stessoInd = !indSuoi.size ? [] : [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))]
-    .filter(({ x }) => indSuoi.has(indValido(x.indirizzo))).map(it => ({ ...it, tramite: true }));
+  // stesso indirizzo e stesso cliente finale di uno dei suoi lavori (Bracco «Rocca» ↔ Claudia Rocca), o il lavoro a cui è collegato un suo modulo
+  const tutti = [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))];
+  const firme = suoi.map(it => [indValido(it.x.indirizzo), rifDi(it.x) || c.nome]).filter(([i]) => i);
+  const refMod = new Set(k.mod.map(m => m.ref?.id).filter(Boolean));
+  const stessoInd = tutti.filter(({ x }) => refMod.has(x.id) || firme.some(([i, r]) => i === indValido(x.indirizzo) && (stessoRif(r, rifDi(x)) || stessoRif(r, x.cliente)))).map(it => ({ ...it, tramite: true }));
   const L = [...suoi, ...tramite, ...stessoInd].filter(({ x }) => x && x.stato !== 'annullato' && !visti.has(x.id) && visti.add(x.id));
   const posa = new Map(S.lavori.map(l => [l.id, l]));
   return raggruppaCantieri(L, id => posa.get(id));
