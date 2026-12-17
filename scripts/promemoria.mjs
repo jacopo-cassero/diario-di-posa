@@ -192,7 +192,7 @@ for (const d of (daFirmare || []).filter(d => (d.kind === 'preventivi' || d.cons
   scrivi(`Rivenditore avvisato: ${title.toLowerCase()}`);
 }
 
-// Promemoria: ancora da firmare dopo 5 giorni lavorativi dall'invio (o dall'ultimo promemoria). Solo dal lunedì al venerdì, 8–19.
+// Promemoria: ancora da firmare dopo 10 giorni lavorativi (consuntivi) o 5 (preventivi) dall'invio o dall'ultimo promemoria. Solo dal lunedì al venerdì, 8–19.
 const giornoRoma = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(t);   // AAAA-MM-GG
 const lavorativiDopo = (da, a) => { let n = 0; const d = new Date(da + 'T12:00:00Z'), fine = new Date(a + 'T12:00:00Z'); for (d.setUTCDate(d.getUTCDate() + 1); d <= fine; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) n++; return n; };
 const oggiR = giornoRoma(new Date()), dowR = new Date(oggiR + 'T12:00:00Z').getUTCDay();
@@ -200,7 +200,7 @@ if (dowR % 6 && ora >= 8 && ora < 19) {
   const attesa = await leggiSeEsiste('/documenti_cliente?esito=is.null&select=id,rivenditore,titolo,kind,consuntivo,creato,promemoria_riv');
   for (const d of (attesa || []).filter(d => (d.kind === 'preventivi' || d.consuntivo) && d.creato)) {
     const base0 = giornoRoma(new Date(d.promemoria_riv || d.creato));
-    if (lavorativiDopo(base0, oggiR) < 5) continue;
+    if (lavorativiDopo(base0, oggiR) < (d.consuntivo ? 10 : 5)) continue;
     const cons = !!d.consuntivo, giorni = lavorativiDopo(giornoRoma(new Date(d.creato)), oggiR);
     const title = cons ? 'Promemoria: consuntivo da firmare' : 'Promemoria: preventivo da guardare e firmare';
     for (const uid of await destinatariDoc(d)) await manda(uid, JSON.stringify({ title, body: `${d.titolo || ''}\nTe l'ho mandato ${giorni} giorni lavorativi fa: lo trovi in «I tuoi documenti › Da firmare».`, url: './', tag: `prom-${d.id}` }));
