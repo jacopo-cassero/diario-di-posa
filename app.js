@@ -3564,6 +3564,8 @@ function salvaModuloU(fd) {
   const dip = !GESTORE() && store.st.mode !== 'demo';
   const d = { ...stripId(mod), modelloId: m.id, ufficiale: true, titolo: m.nome, valori, toccati, cliente, clienteId: cliente && !dip ? assicuraCliente(cliente) : '',
     stato: firme.every(f => valori[f.n]) ? 'firmato' : 'bozza', data: valori.data_intervento || valori.data_fine || valori.data_collaudo || valori.data || mod.data || TODAY };
+  // senza lavoro collegato: lo collego al cantiere con lo stesso indirizzo (così finisce nella cartella del rivenditore)
+  if (!d.ref?.id && !dip) { const ind = indValido(indModulo(d)); const x = ind && [...S.lavori.map(y => ['lavori', y]), ...S.interventi.map(y => ['interventi', y])].filter(([, y]) => y.stato !== 'annullato' && indValido(y.indirizzo) === ind).sort((a, b) => String(b[1].data || '').localeCompare(String(a[1].data || '')))[0]; if (x) d.ref = { kind: x[0], id: x[1].id }; }
   let id;
   if (dip) {
     id = mod.id || (crypto.randomUUID ? crypto.randomUUID() : 'm' + Date.now().toString(36));
@@ -5121,23 +5123,34 @@ function rCliente(c) {
 /* ===== Cartelle dei cantieri nella scheda del cliente =====
    Un cantiere = stesso indirizzo e stesso riferimento (cliente finale); un intervento nato da una posa (cantiereId) va nella cartella della posa.
    Dentro: la posa, poi Intervento 1, 2, 3… con quello che è stato fatto ogni volta. */
-const chiaveCant = x => normNome(x.indirizzo) + '|' + normNome(rifDi(x));
+/* Un cantiere = stesso indirizzo, anche se il cliente finale è scritto in modo diverso (Rocca / Claudia Rocca, Giova Paola / Vendrame).
+   Senza indirizzo conta il riferimento. Un intervento nato da una posa (cantiereId) va nella cartella della posa. */
+const normInd = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const indValido = s => { const n = normInd(s); return n.length >= 6 && /\d/.test(n) ? n : ''; };
+const chiaveCant = x => indValido(x.indirizzo) || (normNome(rifDi(x)) ? 'r:' + normNome(rifDi(x)) : 'x:' + x.id);
+const indModulo = m => m?.valori?.indirizzo_cantiere || m?.valori?.indirizzo || m?.valori?.cantiere || '';
 function raggruppaCantieri(L, posaDi = () => null) {
   const G = new Map();
   for (const it of L) { const p = it.kind === 'interventi' && it.x.cantiereId ? posaDi(it.x.cantiereId) : null; const k = chiaveCant(p || it.x); if (!G.has(k)) G.set(k, []); G.get(k).push(it); }
-  // senza riferimento o senza indirizzo: se c'è un solo cantiere che combacia con l'altro dato, va lì
+  // senza indirizzo: se un solo cantiere ha lo stesso riferimento, va lì
   for (const k of [...G.keys()]) {
-    const [ind, rif] = k.split('|'); if (ind && rif) continue; if (!ind && !rif) continue;
-    const cand = [...G.keys()].filter(j => j !== k && (ind ? j.split('|')[0] === ind : j.split('|')[1] === rif));
+    if (!k.startsWith('r:')) continue;
+    const rif = k.slice(2), cand = [...G.keys()].filter(j => j !== k && G.get(j).some(it => normNome(rifDi(it.x)) === rif));
     if (cand.length === 1) { G.get(cand[0]).push(...G.get(k)); G.delete(k); }
   }
   const dataIt = it => it.kind === 'lavori' ? it.x.data || '' : it.x.dataProg || '';
   return [...G.entries()].map(([key, items]) => {
     items.sort((a, b) => (dataIt(a) || '9999').localeCompare(dataIt(b) || '9999') || (a.kind === 'lavori' ? -1 : 1));
-    const conRif = items.find(it => rifDi(it.x)), conInd = items.find(it => String(it.x.indirizzo || '').trim());
+    const rifs = []; items.forEach(it => { const r = rifDi(it.x); if (r && !rifs.some(q => normNome(q) === normNome(r) || normNome(q).includes(normNome(r)) || normNome(r).includes(normNome(q)))) rifs.push(r); });
+    const conInd = items.find(it => String(it.x.indirizzo || '').trim());
     const date = items.map(dataIt).filter(Boolean).sort();
-    return { key, items, rif: conRif ? rifDi(conRif.x) : '', indirizzo: conInd ? String(conInd.x.indirizzo).trim() : '', ultimo: date.filter(d => d <= TODAY).pop() || '', prossimo: date.find(d => d > TODAY) || '', daProg: items.some(it => it.kind === 'interventi' && !it.x.dataProg && !['completato', 'annullato'].includes(it.x.stato)) };
+    return { key, items, rif: rifs.join(' / '), indirizzo: conInd ? String(conInd.x.indirizzo).trim() : '', ultimo: date.filter(d => d <= TODAY).pop() || '', prossimo: date.find(d => d > TODAY) || '', daProg: items.some(it => it.kind === 'interventi' && !it.x.dataProg && !['completato', 'annullato'].includes(it.x.stato)) };
   }).sort((a, b) => (b.prossimo || b.daProg ? 1 : 0) - (a.prossimo || a.daProg ? 1 : 0) || String(b.ultimo || b.prossimo).localeCompare(String(a.ultimo || a.prossimo)));
+}
+/** I moduli (consenso foto e video, verbali…) di un cantiere: collegati a uno dei suoi lavori o scritti con lo stesso indirizzo. */
+function moduliDelCant(g) {
+  const ids = new Set(g.items.map(it => it.x.id)), ind = g.key.startsWith('r:') || g.key.startsWith('x:') ? '' : g.key;
+  return S.moduli.filter(m => m && (ids.has(m.ref?.id) || (ind && indValido(indModulo(m)) === ind))).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')));
 }
 /** Le giornate in cui sei stato davvero in quel lavoro (fino a oggi). */
 function giorniFattiDi(it) {
@@ -5152,7 +5165,11 @@ function cantieriCliente(c, k) {
   // il cliente finale: i lavori fatti per lui tramite un rivenditore o un'impresa
   const tramite = !nome ? [] : [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))]
     .filter(({ x }) => normNome(rifDi(x)) === nome && x.clienteId !== c.id && normNome(x.cliente) !== nome).map(it => ({ ...it, tramite: true }));
-  const L = [...suoi, ...tramite].filter(({ x }) => x && x.stato !== 'annullato' && !visti.has(x.id) && visti.add(x.id));
+  // stesso indirizzo dei suoi lavori, della sua scheda o dei suoi moduli: è lo stesso cantiere anche se il lavoro è a nome di un altro
+  const indSuoi = new Set([...suoi.map(it => it.x.indirizzo), c.indirizzo, ...k.mod.map(indModulo)].map(indValido).filter(Boolean));
+  const stessoInd = !indSuoi.size ? [] : [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))]
+    .filter(({ x }) => indSuoi.has(indValido(x.indirizzo))).map(it => ({ ...it, tramite: true }));
+  const L = [...suoi, ...tramite, ...stessoInd].filter(({ x }) => x && x.stato !== 'annullato' && !visti.has(x.id) && visti.add(x.id));
   const posa = new Map(S.lavori.map(l => [l.id, l]));
   return raggruppaCantieri(L, id => posa.get(id));
 }
@@ -5195,14 +5212,19 @@ function htmlCantieriCliente(c, CANT) {
   UI.cantAperti ||= new Set();
   const cartella = g => {
     let nInt = 0;
-    const fin = g.rif && normNome(g.rif) !== normNome(c.nome) ? trovaCliente(g.rif) : null;
+    const altri = [...new Set(g.items.flatMap(it => [it.x.cliente, rifDi(it.x)]).concat(moduliDelCant(g).map(m => m.cliente)).filter(Boolean))]
+      .map(n => trovaCliente(n)).filter(y => y && y.id !== c.id);
+    const fin = [...new Map(altri.map(y => [y.id, y])).values()];
+    const mods = moduliDelCant(g);
     const rapp = g.items.find(it => it.kind === 'lavori') || g.items[g.items.length - 1];
     const aperta = UI.cantAperti.has(g.key) || CANT.length === 1;
-    return `<details class="tend cantf" data-cant="${esc(g.key)}" data-q="${esc(normNome([g.rif, g.indirizzo, ...g.items.map(it => it.x.cliente)].join(' ')))}" ${aperta ? 'open' : ''}><summary><span class="tend-t">${svg('folder', 'i')} ${esc([g.rif, g.indirizzo].filter(Boolean).join(' · ') || 'Senza indirizzo')}</span>${g.prossimo ? `<span class="chip in">${fmtD(g.prossimo, { day: 'numeric', month: 'short' })}</span>` : g.daProg ? '<span class="chip warn">da programmare</span>' : `<span class="chip">${g.items.length}</span>`}</summary>
+    return `<details class="tend cantf" data-cant="${esc(g.key)}" data-q="${esc(normNome([g.rif, g.indirizzo, ...g.items.map(it => it.x.cliente), ...moduliDelCant(g).map(m => m.cliente)].join(' ')))}" ${aperta ? 'open' : ''}><summary><span class="tend-t">${svg('folder', 'i')} ${esc([g.rif, g.indirizzo].filter(Boolean).join(' · ') || 'Senza indirizzo')}</span>${g.prossimo ? `<span class="chip in">${fmtD(g.prossimo, { day: 'numeric', month: 'short' })}</span>` : g.daProg ? '<span class="chip warn">da programmare</span>' : `<span class="chip">${g.items.length}</span>`}</summary>
       <div class="stack tend-c">
         <div class="small muted">${esc(riassuntoCant(g))}${g.ultimo ? ` · ultima volta ${esc(fmtD(g.ultimo, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</div>
-        <div class="row">${g.indirizzo ? `<a class="btn sm" href="https://maps.apple.com/?q=${encodeURIComponent(g.indirizzo)}" target="_blank" rel="noopener">${svg('pin', 'i')} Mappa</a>` : ''}<button type="button" class="btn sm" data-act="cantInt" data-arg="${rapp.kind}" data-id="${esc(rapp.x.id)}">+ Intervento qui</button>${fin ? `<button type="button" class="btn sm" data-act="crmApri" data-arg="${esc(fin.id)}">${svg('cli', 'i')} Scheda di ${esc(fin.nome)}</button>` : ''}</div>
+        <div class="row">${g.indirizzo ? `<a class="btn sm" href="https://maps.apple.com/?q=${encodeURIComponent(g.indirizzo)}" target="_blank" rel="noopener">${svg('pin', 'i')} Mappa</a>` : ''}<button type="button" class="btn sm" data-act="cantInt" data-arg="${rapp.kind}" data-id="${esc(rapp.x.id)}">+ Intervento qui</button>${fin.map(y => `<button type="button" class="btn sm" data-act="crmApri" data-arg="${esc(y.id)}">${svg('cli', 'i')} ${esc(y.nome)}</button>`).join('')}</div>
         ${g.items.map(it => voceCantiere(it, it.kind === 'interventi' ? ++nInt : 0, c)).join('')}
+        ${mods.length ? `<details class="cantvoce cantv" data-cant="m:${esc(g.key)}" ${UI.cantAperti?.has('m:' + g.key) ? 'open' : ''}><summary><span class="cv-t"><b>Moduli</b> <span class="small muted">· ${mods.map(m => esc(nomeCartModulo(m))).join(', ')}</span></span><span class="chip">${mods.length}</span></summary><div class="stack cv-c">
+          ${mods.map(m => `<div class="file">${svg('clip2', 'i')}<button type="button" class="open" data-act="editMod" data-id="${esc(m.id)}">${esc(m.titolo || nomeCartModulo(m))}${m.cliente ? ' · ' + esc(m.cliente) : ''}</button><span class="chip ${m.stato === 'firmato' ? 'ok' : ''}">${m.stato === 'firmato' ? 'Firmato' : 'Da firmare'}</span></div>`).join('')}</div></details>` : ''}
       </div></details>`;
   };
   return `<div class="row"><button class="btn sm primary" data-act="cliLav" type="button">+ Posa</button><button class="btn sm" data-act="cliInt" type="button">+ Intervento</button><button class="btn sm dark" data-act="cliCal" type="button">${svg('cal', 'i')} Calendario</button></div>
