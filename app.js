@@ -2746,11 +2746,19 @@ function cardPrevDaProg(p) {
     ${p.oggetto ? `<div class="small prewrap">${esc(corto(p.oggetto, 220))}</div>` : ''}
     <div class="row"><button class="btn sm primary" data-act="posaDaPrev" data-id="${esc(p.id)}" type="button">${svg('cal', 'i')} Programma la posa</button><button class="btn sm" data-act="editPrev" data-id="${esc(p.id)}" type="button">Apri il preventivo</button><button class="btn sm ghost" data-act="posaNonServe" data-id="${esc(p.id)}" type="button">Non serve</button></div></div>`;
 }
+function cardPosaRimandata(l) {
+  return `<div class="card"><div class="row between"><span class="t">${esc(rifDi(l) || l.cliente || 'Posa')}${rifDi(l) && l.cliente ? `<small class="rif">${esc(l.cliente)}</small>` : ''}</span>${n2(l.importo) ? `<span class="price">${eur(n2(l.importo))}</span>` : ''}</div>
+    <div class="small"><span class="chip warn">Rimandata</span> ${l.rimandata?.era ? `era il ${esc(dIt(l.rimandata.era))}` : 'senza data'}</div>
+    ${l.installato ? `<div class="small prewrap">${esc(corto(l.installato, 220))}</div>` : ''}${l.note ? `<div class="small muted">${esc(corto(l.note, 160))}</div>` : ''}
+    <div class="row"><button class="btn sm primary" data-act="editLav" data-id="${esc(l.id)}" type="button">${svg('cal', 'i')} Programma la posa</button></div></div>`;
+}
 /** Pagina Pose: come Interventi, ma per le pose. */
 function rPose() {
   const F = [['daprog', 'Da programmare'], ['prog', 'Programmate'], ['fatte', 'Fatte'], ['tutte', 'Tutte']];
   const f = UI.poseFilter || 'daprog';
   const dp = prevDaProgrammare('posa');
+  const rim = S.lavori.filter(l => !l.data).sort((a, b) => String(a.rimandata?.era || '').localeCompare(String(b.rimandata?.era || '')));
+  const nDp = dp.length + rim.length;
   const fatta = l => giorniPosa(l).every(g => posaFatta(l, g)) || (l.dataFine || l.data) < TODAY;
   const prog = S.lavori.filter(l => l.data && !fatta(l)).sort((a, b) => a.data.localeCompare(b.data));
   const fatte = S.lavori.filter(l => l.data && fatta(l)).sort((a, b) => b.data.localeCompare(a.data));
@@ -2758,10 +2766,10 @@ function rPose() {
   const L = f === 'prog' ? prog : f === 'fatte' ? fatte.slice(0, 60) : f === 'tutte' ? [...prog, ...fatte.slice(0, 60)] : [];
   return `
   <div class="row between"><h2>Pose</h2><button class="btn primary" data-act="newLav" type="button">${svg('plus')} Nuova</button></div>
-  <div class="kpis"><div class="kpi"><div class="l">Da programmare</div><div class="v">${dp.length}</div></div><div class="kpi"><div class="l">Programmate</div><div class="v">${prog.length}</div></div><div class="kpi"><div class="l">Fatte nel mese</div><div class="v">${meseF}</div></div></div>
-  <div class="seg segscroll" role="group" aria-label="Filtro">${F.map(([k, l]) => `<button data-act="poseF" data-arg="${k}" aria-pressed="${f === k}" type="button">${l}${k === 'daprog' && dp.length ? ` <span class="badge">${dp.length}</span>` : ''}</button>`).join('')}</div>
-  ${f === 'daprog' ? `<div class="small muted">I preventivi di posa accettati, ancora senza giorni in calendario. Tocca «Programma la posa» quando sai quando andare.</div>
-    <div class="stack">${dp.map(cardPrevDaProg).join('') || '<div class="empty">Nessuna posa da programmare.</div>'}</div>`
+  <div class="kpis"><div class="kpi"><div class="l">Da programmare</div><div class="v">${nDp}</div></div><div class="kpi"><div class="l">Programmate</div><div class="v">${prog.length}</div></div><div class="kpi"><div class="l">Fatte nel mese</div><div class="v">${meseF}</div></div></div>
+  <div class="seg segscroll" role="group" aria-label="Filtro">${F.map(([k, l]) => `<button data-act="poseF" data-arg="${k}" aria-pressed="${f === k}" type="button">${l}${k === 'daprog' && nDp ? ` <span class="badge">${nDp}</span>` : ''}</button>`).join('')}</div>
+  ${f === 'daprog' ? `<div class="small muted">Le pose senza giorni in calendario: quelle rimandate e i preventivi di posa accettati. Tocca «Programma la posa» quando sai quando andare.</div>
+    <div class="stack">${rim.map(cardPosaRimandata).join('')}${dp.map(cardPrevDaProg).join('')}${nDp ? '' : '<div class="empty">Nessuna posa da programmare.</div>'}</div>`
     : `<div class="stack">${L.map(l => `<div class="small muted posadata">${esc(fmtD(l.data, { weekday: 'short', day: 'numeric', month: 'short' }))}${l.dataFine && l.dataFine > l.data ? ' → ' + esc(fmtD(l.dataFine, { weekday: 'short', day: 'numeric', month: 'short' })) : ''}</div>${lavoroCard(l, l.data)}`).join('') || '<div class="empty">Niente qui.</div>'}</div>`}`;
 }
 const segLavori = qui => `<div class="seg seglav" role="group" aria-label="Interventi o pose"><button type="button" data-act="tab" data-arg="int" aria-pressed="${qui === 'int'}">Interventi</button><button type="button" data-act="tab" data-arg="pose" aria-pressed="${qui === 'pose'}">Pose${prevDaProgrammare('posa').length ? ` <span class="badge">${prevDaProgrammare('posa').length}</span>` : ''}</button></div>`;
@@ -2917,7 +2925,7 @@ function rCons() {
   if (store.st.lastSync && !consCollegati) setTimeout(collegaConsVecchi, 0);
   let h = `<div class="row between"><h2>Consuntivi</h2></div>`;
   {
-    const all = [...S.lavori.filter(x => !x.forse).map(x => ({ ...x, _k: 'lavori', _d: x.data, _t: x.installato })), ...S.interventi.filter(i => i.stato === 'completato').map(x => ({ ...x, _k: 'interventi', _d: x.dataProg || x.data, importo: x.costo, _t: x.descrizione }))].filter(x => n2(x.importoCons ?? x.importo) > 0 && x._d <= TODAY).sort((a, b) => String(a._d).localeCompare(b._d));
+    const all = [...S.lavori.filter(x => !x.forse && x.data).map(x => ({ ...x, _k: 'lavori', _d: x.data, _t: x.installato })), ...S.interventi.filter(i => i.stato === 'completato').map(x => ({ ...x, _k: 'interventi', _d: x.dataProg || x.data, importo: x.costo, _t: x.descrizione }))].filter(x => n2(x.importoCons ?? x.importo) > 0 && x._d <= TODAY).sort((a, b) => String(a._d).localeCompare(b._d));
     h += `<div class="small muted">Ogni lavoro passa per sei tappe: consuntivo da fare, da inviare, da accettare, da fatturare, da incassare, incassato. Quando il rivenditore accetta il consuntivo dalla sua area, passa da solo in «Da fatturare». Tocca il pulsante per farlo avanzare; se hai sbagliato, correggi dal menu «Stato».</div>`;
     AMM.forEach(([k, l, c]) => {
       let L = all.filter(x => (x.amm || 'da_cons') === k);
@@ -4351,6 +4359,7 @@ function sheetLav(l, prefill) {
     { const og = leggiOrariGiorni(fd, d); if (Object.keys(og).length) d.orariGiorni = og; else delete d.orariGiorni; }
     if (fd.get('forse')) d.forse = true; else delete d.forse;
     if (isNew && l.prenotazioneId) d.prenotazioneId = l.prenotazioneId;
+    if (d.data && d.daProgrammare) delete d.daProgrammare;   // posa rimandata e riprogrammata
     const id = store.put('lavori', isNew ? null : l.id, d);
     // posa nata dal preventivo di una richiesta di data: la richiesta si conferma con questa posa (e la data con lei)
     intDaSospesiAuto('lavori', id);
@@ -4368,7 +4377,7 @@ function sheetLav(l, prefill) {
   }, {
     del: isNew ? null : async () => { for (const f of l.allegati || []) if (!S.preventivi.some(p => p.firmato?.path === f.path)) store.removeFile(f.path).catch(() => {}); store.drop('lavori', l.id); annullaPrenotazioniDi(l.id); toast('Posa eliminata'); },
     autosave: !isNew,
-    extra: isNew ? '' : `<button type="button" class="btn" data-act="rapporto" data-arg="lavori" data-id="${l.id}">Rapporto</button><button type="button" class="btn" data-act="cons" data-arg="lavori" data-id="${l.id}">Consuntivo</button><button type="button" class="btn" data-act="modDa" data-arg="lavori" data-id="${l.id}">Modulo</button>`,
+    extra: isNew ? '' : `<button type="button" class="btn" data-act="rapporto" data-arg="lavori" data-id="${l.id}">Rapporto</button><button type="button" class="btn" data-act="cons" data-arg="lavori" data-id="${l.id}">Consuntivo</button><button type="button" class="btn" data-act="modDa" data-arg="lavori" data-id="${l.id}">Modulo</button>${l.data ? `<button type="button" class="btn ghost" data-act="lavRimanda" data-id="${l.id}">Non fatta: da programmare</button>` : ''}`,
   });
   if (isNew && IMP().giornata.precompila && !n2(l.ore)) { const fo = $('#f_ore'); fo.dataset.auto = '1'; fo.value = oreGiornata(IMP().giornata); }
   aggiornaGiorni();
@@ -5191,16 +5200,16 @@ function cantieriCliente(c, k) {
 function voceCantiere(it, n, c) {
   const x = it.x, pos = it.kind === 'lavori';
   const titolo = pos ? (x.forse ? 'Posa (in forse)' : 'Posa') : `Intervento ${n}`;
-  const quando = pos ? (x.dataFine && x.dataFine > x.data ? `dal ${fmtD(x.data, { day: 'numeric', month: 'short' })} al ${fmtD(x.dataFine, { day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(x.data, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))
+  const quando = pos && !x.data ? 'da programmare' : pos ? (x.dataFine && x.dataFine > x.data ? `dal ${fmtD(x.data, { day: 'numeric', month: 'short' })} al ${fmtD(x.dataFine, { day: 'numeric', month: 'short', year: 'numeric' })}` : fmtD(x.data, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))
     : x.dataProg ? fmtD(x.dataProg, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'da programmare';
-  const st = pos ? ((x.giorniFatti || []).length ? ['ok', 'Fatta'] : x.data > TODAY ? ['in', 'In programma'] : x.data ? ['ok', 'Fatta'] : ['', '']) : (() => { const t = STATI.find(s => s[0] === (x.stato || 'aperto')) || STATI[0]; return [t[2], t[1]]; })();
+  const st = pos ? (!x.data ? ['warn', 'Da programmare'] : (x.giorniFatti || []).length ? ['ok', 'Fatta'] : x.data > TODAY ? ['in', 'In programma'] : x.data ? ['ok', 'Fatta'] : ['', '']) : (() => { const t = STATI.find(s => s[0] === (x.stato || 'aperto')) || STATI[0]; return [t[2], t[1]]; })();
   const cosa = pos ? x.installato : x.descrizione;
   const righe = (x.righe || []).filter(r => (r.descr || r.nome) && !r.auto && !r.km);
   const mats = (x.materiali || []).filter(m => m && m.nome);
   const gg = pos && x.dataFine && x.dataFine > x.data ? giorniPosa(x) : [];
   const vis = pos ? [] : visiteDi(x), sosp = sospesiAperti(x);
   const all = (x.allegati || []).filter(f => f?.path), foto = all.filter(eImmagine), doc = all.filter(f => !eImmagine(f));
-  const futuro = pos ? x.data > TODAY : !x.dataProg || x.dataProg > TODAY;
+  const futuro = pos ? !x.data || x.data > TODAY : !x.dataProg || x.dataProg > TODAY;
   return `<details class="cantvoce cantv ${futuro ? 'futuro' : ''}" data-cant="v:${esc(x.id)}" ${UI.cantAperti?.has('v:' + x.id) ? 'open' : ''}>
     <summary><span class="cv-t"><b>${titolo}</b> <span class="small muted">· ${esc(quando)}</span></span>${st[1] ? `<span class="chip ${st[0]}">${esc(st[1])}</span>` : ''}</summary><div class="stack cv-c">
     ${it.tramite || (c && x.cliente && normNome(x.cliente) !== normNome(c.nome)) ? `<div class="small muted">Per ${esc(x.cliente)}</div>` : ''}
@@ -6067,6 +6076,12 @@ document.addEventListener('click', async e => {
     case 'confermaData': { const x = S[arg]?.find(r => r.id === id); if (!x) break; const d = { ...stripId(x) }; delete d.forse; delete d.dataForse; store.put(arg, id, d); toast('Data confermata'); render(); break; }
     case 'poseF': UI.poseFilter = arg; render(); break;
     case 'posaDaPrev': { const p = S.preventivi.find(x => x.id === id); if (!p) break; sheetLav(null, { ...datiDaPrev(p), data: p.dataPren || '', dataFine: p.dataFinePren || '', ...(p.prenotazioneId ? { prenotazioneId: p.prenotazioneId } : {}), calcolo: 'pezzo', importo: totPrev(p).imponibile, note: [p.oggetto, p.note].filter(Boolean).join(' – ') }); break; }
+    case 'lavRimanda': {   // posa saltata: torna senza data in «Pose › Da programmare», con tutto quello che c'era dentro
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo: togli la data'; break; }
+      const x = S.lavori.find(y => y.id === id); if (!x) break;
+      const d = { ...stripId(x), data: '', dataFine: '', giorniFatti: [], daProgrammare: true, rimandata: { quando: TODAY, era: x.data, eraFine: x.dataFine || '' } };
+      if (x.ammDaPrev) { delete d.ammDaPrev; d.amm = 'da_cons'; }
+      store.put('lavori', id, d); closeSheet(); UI.tab = 'pose'; UI.poseFilter = 'daprog'; toast('Posa rimessa in «Da programmare»'); render(); break; }
     case 'posaNonServe': {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo: non programmarla'; break; }
       const p = S.preventivi.find(x => x.id === id); if (p) store.put('preventivi', id, { ...stripId(p), nonProgrammare: true }); toast('Tolta da «Da programmare»'); render(); break;
