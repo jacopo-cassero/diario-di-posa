@@ -2827,8 +2827,20 @@ function rOggi() {
     ${dettaglioOggi(kind, x, k, x.id === focus || (L.length === 1 && !focus))}
   </details>`; }).join('')}
   ${!L.length ? `<div class="empty"><b>Oggi nessun lavoro in calendario.</b>${prossimo ? `<span>Il prossimo: ${prossimo[0] === 'lavori' ? 'posa' : 'intervento'} ${esc(nome(prossimo[1]))}, ${esc(fmtD(prossimo[2], { weekday: 'long', day: 'numeric', month: 'long' }))}.</span><button class="btn sm" data-act="${prossimo[0] === 'lavori' ? 'editLav' : 'editInt'}" data-id="${esc(prossimo[1].id)}" type="button">Apri</button>` : ''}</div>` : ''}
-  ${domani.length ? `<div class="small muted oggidomani"><b>Domani:</b> ${domani.map(([, x]) => esc(`${orarioDi(x, piuGiorni(k, 1)) && !x.tuttoGiorno ? orarioDi(x, piuGiorni(k, 1))[0] + ' ' : ''}${nome(x)}`)).join(' · ')}</div>` : ''}
+  ${domani.length ? `<div class="stack oggidomani"><div class="small muted"><b>Domani:</b> ${domani.map(([, x]) => esc(`${orarioDi(x, piuGiorni(k, 1)) && !x.tuttoGiorno ? orarioDi(x, piuGiorni(k, 1))[0] + ' ' : ''}${nome(x)}`)).join(' · ')}</div>${domani.map(([kind, x]) => avvisaDomani(kind, x, piuGiorni(k, 1))).join('')}</div>` : ''}
   ${rTodo()}`;
+}
+/** Il nome dell'azienda da dire a voce: «CASSERO INSTALLAZIONI DI CASSERO JACOPO ANDREA» → «Cassero Installazioni». */
+const nomeBreveAz = () => { const n = String(AZ().ragioneSociale || 'Cassero Installazioni').replace(/\s+di\s+.*$/i, '').replace(/\s+(s\.?r\.?l\.?s?|s\.?n\.?c\.?|s\.?a\.?s\.?)$/i, '').trim(); return n === n.toUpperCase() ? n.toLowerCase().replace(/(^|\s)\p{L}/gu, m => m.toUpperCase()) : n; };
+/** Domani: il messaggio WhatsApp già scritto per avvisare chi ti aspetta in cantiere (lo mandi tu, l'app non manda niente). */
+function avvisaDomani(kind, x, g) {
+  if (x.forse || (kind === 'lavori' && x.data !== g) || (kind === 'interventi' && intChiuso(x))) return '';
+  const tel = telefoni(x).filter(t => telWa(t.n).length >= 9); if (!tel.length) return '';
+  const o = orarioDi(x, g), ora = o?.[0] ? o[0].replace(/^0(\d)/, '$1') : '';
+  const giorno = fmtD(g, { weekday: 'long', day: 'numeric', month: 'long' });
+  const ind = String(x.indirizzo || '').trim().replace(/^[.\s]+$/, '');
+  const msg = `Buongiorno, le scrivo da ${nomeBreveAz()}: le confermo che domani, ${giorno}, arrivo${ora ? ` verso le ${ora}` : ''}${ind ? ` in ${ind}` : ''} per ${kind === 'lavori' ? 'la posa' : "l'intervento"}. Per qualsiasi cosa mi scriva pure qui. A domani!`;
+  return `<div class="row avvdomani"><span class="small">${esc(rifDi(x) || x.cliente || 'Cantiere')}</span>${tel.map(t => `<a class="btn sm" href="https://wa.me/${telWa(t.n)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${svg('chat', 'i')} Avvisa${t.chi ? ' ' + esc(t.chi.toLowerCase()) : tel.length > 1 ? ' ' + esc(t.n) : ' il cliente'}</a>`).join('')}</div>`;
 }
 /** Porta in vista il cantiere di adesso (all'apertura e quando cambia, non a ogni ridisegno). */
 let oggiVisto = '';
@@ -2915,9 +2927,36 @@ function rInt() {
   return `<div class="row between"><h2>Interventi</h2><div class="row">${L.some(open) ? `<button class="btn sm" data-act="intSelOn" type="button" ${sel ? 'hidden' : ''}>Seleziona</button>` : ''}<button class="btn primary" data-act="newInt" data-arg="" type="button">${svg('plus')} Nuovo</button></div></div>
   <div class="kpis"><div class="kpi"><div class="l">Da programmare</div><div class="v">${nDp}</div></div><div class="kpi"><div class="l">Da fare</div><div class="v">${ap.length - nDp}</div></div><div class="kpi"><div class="l">Urgenti</div><div class="v">${ap.filter(i => i.urgenza && i.urgenza !== 'normale').length}</div></div><div class="kpi"><div class="l">Fatti ${MESI[+TODAY.slice(5, 7) - 1]}</div><div class="v">${S.interventi.filter(i => i.stato === 'completato' && (i.dataProg || i.data || '').startsWith(TODAY.slice(0, 7))).length}</div></div></div>
   <div class="seg segscroll" role="group" aria-label="Filtro">${F.map(([k, l]) => `<button data-act="intF" data-arg="${k}" aria-pressed="${f === k}" type="button">${l}${k === 'daprog' && nDp ? ` <span class="badge">${nDp}</span>` : ''}</button>`).join('')}</div>
-  ${f === 'daprog' ? `<div class="small muted">Gli interventi ancora senza data: restano qui finché non fissi il giorno. Tocca «Fissa data» quando sai quando andare.</div>` : ''}
+  ${f === 'daprog' ? `<div class="small muted">Gli interventi ancora senza data, divisi per comune: restano qui finché non fissi il giorno. Con «Fissa lo stesso giorno» li metti tutti insieme in un giro unico.</div>` : ''}
   ${barra}
-  <div class="stack">${L.slice(0, sel ? L.length : quanti('int-' + f)).map(i => sel ? `<label class="selcard"><input type="checkbox" class="intChk" data-id="${esc(i.id)}" ${sel.has(i.id) ? 'checked' : ''} ${open(i) ? '' : 'disabled'}>${intCard(i)}</label>` : intCard(i)).join('') || `<div class="empty">${f === 'daprog' ? 'Nessun intervento da programmare.<br><span class="small">Quando crei un intervento senza data intervento, finisce qui.</span>' : 'Nessun intervento in questa lista.<br><span class="small">Segna qui riparazioni, regolazioni e chiamate in garanzia, con urgenza e stato.</span>'}</div>`}${sel ? '' : altri('int-' + f, L.length)}</div>`;
+  ${f === 'daprog' && L.length ? `<div class="stack">${zoneInt(L).map(([z, g]) => `<div class="row between zonahead"><b>${svg('pin', 'i')} ${esc(z)} · ${g.length}</b>${g.length > 1 ? `<button type="button" class="btn sm" data-act="intSelZona" data-arg="${esc(g.map(i => i.id).join(','))}">Fissa lo stesso giorno</button>` : ''}</div>${g.map(i => voceInt(i, sel, open)).join('')}`).join('')}</div>` : `
+  <div class="stack">${L.slice(0, sel ? L.length : quanti('int-' + f)).map(i => voceInt(i, sel, open)).join('') || `<div class="empty">${f === 'daprog' ? 'Nessun intervento da programmare.<br><span class="small">Quando crei un intervento senza data intervento, finisce qui.</span>' : 'Nessun intervento in questa lista.<br><span class="small">Segna qui riparazioni, regolazioni e chiamate in garanzia, con urgenza e stato.</span>'}</div>`}${sel ? '' : altri('int-' + f, L.length)}</div>`}`;
+}
+const voceInt = (i, sel, open) => sel ? `<label class="selcard"><input type="checkbox" class="intChk" data-id="${esc(i.id)}" ${sel.has(i.id) ? 'checked' : ''} ${open(i) ? '' : 'disabled'}>${intCard(i)}</label>` : intCard(i);
+/** Il comune da un indirizzo scritto a mano («Via Roma 3, Chieri (To)», «TORINO VIA CAPELLI 95», «Strada X 15 10023 Chieri TO Italia»). */
+const STRADE = /^(via|viale|corso|c\.so|strada|str\.|piazza|p\.zza|largo|vicolo|località|localita'?|loc\.|regione|borgata|frazione|fraz\.|borgo|lungo\w*|piazzale|contrada|cascina)\b/i;
+function comuneInd(ind) {
+  let s = String(ind || '').replace(/[\u200b-\u200f\u202a-\u202e]/g, '').replace(/\b\d+\s*°\s*piano\b.*$/i, '').replace(/[,\s]*\bitalia\s*$/i, '').trim();
+  s = s.replace(/[,\s]*\(\s*[a-z]{2}\s*\)\s*$/i, '').replace(/\s+(to|cn|at|al|vc|no|bi|vb|ao|sv|ge|im|sp|mi)\s*$/i, '').trim();
+  if (!s || !/[a-z]/i.test(s)) return '';
+  let c = '';
+  const prima = s.match(/^([a-zà-ù' .]+?)\s+(?=(via|viale|corso|strada|piazza|largo|località|regione)\b)/i);   // «TORINO VIA …»
+  if (prima && !STRADE.test(prima[1])) c = prima[1];
+  else {
+    const dopo = s.match(/\d+(?:[a-z](?![a-zà-ù]))?(?:\/\s*[a-z0-9]+)?\s*,?\s*(?:\d{5}\s+)?([a-zà-ù][a-zà-ù' .-]*)$/i);   // dopo il civico (e il CAP)
+    if (dopo) c = dopo[1];
+    else if (!/\d/.test(s) && !s.includes(',')) c = s;   // solo il comune
+    else { const p = s.split(',').map(x => x.trim()).filter(Boolean); if (p.length > 1) c = p[p.length - 1].replace(/\b\d{5}\b/, ''); }
+  }
+  c = c.replace(/\bt\.\s*se\b/i, 'Torinese').replace(/\s+/g, ' ').trim();
+  if (!c || STRADE.test(c) || c.length < 3) return '';
+  return c.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, m => m.toUpperCase()).replace(/\b(Presso|Di|Del|Della|In|Sul|Sulla)\b/g, w => w.toLowerCase());
+}
+/** Gli interventi senza data divisi per comune: prima le zone con più lavori. */
+function zoneInt(L) {
+  const m = new Map();
+  for (const i of L) { const z = comuneInd(i.indirizzo) || 'Zona non indicata'; m.set(z, [...(m.get(z) || []), i]); }
+  return [...m].sort((a, b) => (a[0] === 'Zona non indicata') - (b[0] === 'Zona non indicata') || b[1].length - a[1].length || a[0].localeCompare(b[0], 'it'));
 }
 
 const PROSSIMO = { da_cons: 'Segna consuntivo fatto', inv: 'Segna inviato', acc: 'Segna accettato', cons: 'Segna fatturato', fatt: 'Segna incassato' };
@@ -4464,7 +4503,16 @@ function sheetInt(i, day, prefill) {
   });
   if (!isNew || i.urgenzaApplicata !== undefined) { const u = $('#f_urgApp'); if (u) u.dataset.touched = '1'; }
   initImporto('#f_costo', i.righe, i.costo, i.urgenzaApplicata ?? (i.urgenza && i.urgenza !== 'normale'));
+  { const fo = $('#f_ore'); if (fo && !n2(i.ore)) { fo.dataset.auto = '1'; oreDaOrario(); } }   // ore vuote: le prende dall'orario «dalle… alle…»
   if (!isNew && GESTORE()) $('#sheetBody').insertAdjacentHTML('beforeend', trasformaHtml('interventi', i));
+}
+/** Interventi: le ore impiegate seguono l'orario «dalle… alle…» finché non le scrivi tu (9:00-11:30 = 2,5 ore). */
+function oreDaOrario() {
+  const fo = $('#f_ore'); if (!fo || fo.dataset.auto !== '1' || $('#f_calcolo')) return;
+  const a = $('#f_oraInizio')?.value || '', b = $('#f_oraFine')?.value || '';
+  if ($('#f_tuttoGiorno')?.checked || !/^\d\d:\d\d/.test(a) || !/^\d\d:\d\d/.test(b)) return;
+  const min = t => +t.slice(0, 2) * 60 + +t.slice(3, 5), d = min(b) - min(a);
+  if (d > 0) fo.value = Math.round(d / 15) / 4;
 }
 /* ---------- trasformare una posa in intervento e viceversa ---------- */
 const trasformaHtml = (kind, x) => `<div class="row trasforma"><button type="button" class="linkbtn small" data-act="trasforma" data-arg="${kind}" data-id="${esc(x.id)}">${svg('swap', 'i')} ${kind === 'lavori' ? 'Trasforma in intervento' : 'Trasforma in posa'}</button></div>`;
@@ -5953,6 +6001,7 @@ document.addEventListener('click', async e => {
     case 'docApri': { const x = DOC_LISTA().find(d => d.id === id); if (x) scaricaFile(x.path, x.nomeFile); break; }
     case 'togliData': { const dp = $('#f_dataProg'); if (dp) dp.value = ''; const st = $('#f_stato'); if (st && ['programmato', 'in_corso'].includes(st.value)) st.value = 'aperto'; $('#togliDataRow').hidden = true; toast('Data tolta: salva e lo trovi in «Da programmare»'); break; }
     case 'intSelOn': UI.intSel = new Set(); render(); break;
+    case 'intSelZona': UI.intSel = new Set(String(arg || '').split(',').filter(Boolean)); render(); toast('Scegli il giorno in alto e tocca «Fissa la data»'); requestAnimationFrame(() => $('#intSelData')?.focus()); break;
     case 'intSelEsci': UI.intSel = null; render(); break;
     case 'intSelFissa': case 'intSelLista': {
       const sel = UI.intSel; if (!sel?.size) break;
@@ -6311,7 +6360,7 @@ document.addEventListener('change', e => {
   if (t.id === 'f_dataProg' && $('#f_stato')) { const r = $('#togliDataRow'); if (r) r.hidden = !t.value; if (t.value && $('#f_stato').value === 'aperto') $('#f_stato').value = 'programmato'; if (!t.value && $('#f_stato').value === 'programmato') $('#f_stato').value = 'aperto'; }
   if (t.classList?.contains('intChk') && UI.intSel) { const d = $('#intSelData')?.value; UI.intSel[t.checked ? 'add' : 'delete'](t.dataset.id); render(); if (d && $('#intSelData')) $('#intSelData').value = d; return; }
   if (t.id === 'attach' || t.id === 'attachFoto') { const fs = [...(t.files || [])]; t.value = ''; addFiles(fs); return; }
-  if (['f_oraInizio', 'f_oraFine', 'f_tuttoGiorno'].includes(t.id)) setTimeout(disegnaOrariGiorni, 0);
+  if (['f_oraInizio', 'f_oraFine', 'f_tuttoGiorno'].includes(t.id)) { setTimeout(disegnaOrariGiorni, 0); setTimeout(oreDaOrario, 0); }
   if (t.id === 'f_cliente' && $('#sedeBox')) { const cur = $('#f_sede')?.value || ''; $('#sedeBox').innerHTML = campoSede({ sede: cur }, t.value, null); }
   if (t.id === 'f_perLavoro') { const n = t.closest('.g2')?.nextElementSibling; if (n?.classList.contains('small')) n.textContent = `Quando è accettato, finisce da solo tra ${t.value === 'intervento' ? 'gli interventi' : 'le pose'} da programmare.`; }
   if (t.id === 'f_orariDiversi') { const bx = $('#ogBox'); if (bx) { bx.hidden = !t.checked; if (t.checked) disegnaOrariGiorni(); } return; }

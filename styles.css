@@ -684,7 +684,12 @@ details.cartella[open]>summary{margin-bottom:10px}
 .oggivoci{margin:4px 0 0;padding:0;list-style:none}
 .oggivoci li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line)}
 .oggivoci li:last-child{border-bottom:0}
-.oggidomani{padding:4px 2px}
+.oggidomani{padding:4px 2px;gap:6px}
+.avvdomani{gap:6px;align-items:center;flex-wrap:wrap}
+.avvdomani>span{flex:1 1 140px;min-width:0;font-weight:600}
+/* interventi da programmare divisi per comune */
+.zonahead{margin:8px 2px -2px;gap:8px;flex-wrap:wrap}
+.zonahead b{display:flex;gap:6px;align-items:center}
 /* cantieri già fatti (interventi): sezione chiusa */
 .cantdet>summary{cursor:pointer;font-weight:600;font-size:.9rem;padding:4px 0}
 .legend .str{display:inline-block;font-size:.72rem;padding:1px 6px}

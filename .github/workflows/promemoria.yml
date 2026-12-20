@@ -35,11 +35,13 @@ jobs:
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
-      # Salva l'esito (senza chiavi) quando qualcosa non va, o una volta al mese.
+      # Salva l'esito (senza chiavi) quando qualcosa non va, dopo una prova a mano, o una volta al mese.
+      # Gli avvii dal database (avvisi istantanei e giro ogni 15 minuti) non salvano niente quando va tutto bene:
+      # ogni salvataggio fa ripubblicare l'app.
       # Il salvataggio mensile tiene attivo il controllo: GitHub sospende quelli
       # programmati dopo 60 giorni senza modifiche al progetto.
       - name: Salva l'esito
-        if: always() && (failure() || github.event_name == 'workflow_dispatch')
+        if: always() && (failure() || (github.event_name == 'workflow_dispatch' && (inputs.prova == true || inputs.prova == 'true')))
         run: |
           git config user.name "diario-di-posa"
           git config user.email "actions@users.noreply.github.com"
