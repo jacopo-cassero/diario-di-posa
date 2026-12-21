@@ -64,6 +64,7 @@ Nel repository vai in **Settings › Secrets and variables › Actions › New r
 - **Senza rete** l'app continua a funzionare: le modifiche si salvano sul dispositivo e partono appena torna il segnale.
 - **Scontrini**: la foto viene letta direttamente dal telefono (riconoscimento del testo gratuito). Data, totale e fornitore sono letti abbastanza bene; le righe di materiale vanno sempre controllate.
 - **Cartelle**: in *Cartelle e impostazioni* salvi i link alle tue cartelle di iCloud Drive (o Google Drive, Dropbox). Ogni posa può avere la sua cartella e i suoi allegati.
+- **Backup e ripristino**: in *Cartelle e impostazioni › Backup dei dati* trovi le copie di ogni notte e puoi scaricarne una. Con **Ripristina** vedi prima cosa cambia, confermi, e l'app salva una copia dei dati di adesso prima di toccarli. Foto, PDF, accessi e prenotazioni non fanno parte del ripristino.
 - **Notifiche**: ogni mattina, solo se c'è qualcosa da fare: scadenze del furgone entro 30 giorni, lavori da consuntivare, fatture da emettere o incassare, materiale sotto scorta, interventi molto urgenti, lavori del giorno dopo.
 
 ## Limiti dei piani gratuiti
@@ -80,6 +81,7 @@ Nel repository vai in **Settings › Secrets and variables › Actions › New r
 | `index.html`, `styles.css`, `app.js` | l'app |
 | `store.js` | salvataggio sul dispositivo e sincronizzazione |
 | `logica.js` | promemoria e lettura scontrini (usata anche dalle notifiche) |
+| `ripristino.js` | ripristino di una copia dei dati: lettura del file e confronto (prove: `node --test`) |
 | `listino.js` | listino prezzi 2027, termini e condizioni, calcolo dei prezzi |
 | `pdf.js`, `pdf-metrics.js`, `documento.js` | creazione dei PDF di preventivi e consuntivi |
 | `sw.js`, `manifest.webmanifest`, `icone/` | installazione come app, funzionamento offline, notifiche |

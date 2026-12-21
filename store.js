@@ -54,7 +54,7 @@ export function createStore(cfg, onChange) {
       await flush();
       const rows = [];
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await sb.from('records').select('kind,id,data,deleted').eq('user_id', owner).range(from, from + 999);
+        const { data, error } = await sb.from('records').select('kind,id,data,deleted').eq('user_id', owner).order('kind').order('id').range(from, from + 999);   // in ordine: oltre le 1000 schede le pagine non devono saltarne
         if (error) throw error;
         rows.push(...data);
         if (data.length < 1000) break;
@@ -227,6 +227,30 @@ export function createStore(cfg, onChange) {
       changed(); flush();
     },
     pending: () => outbox.length,
+
+    /** Copia separata di tutte le schede che ci sono adesso. */
+    fotografia: () => JSON.parse(JSON.stringify([...recs.values()])),
+    /** Vero solo se i dati qui sono appena stati riletti dal database e non resta niente da mandare. */
+    async allineato() {
+      if (!cloud) return true;
+      if (!navigator.onLine) return false;
+      const prima = st.lastSync;
+      await refresh();
+      return st.lastSync !== prima && !st.error && !outbox.length;
+    },
+    /** Ripristino: salva tutte le schede con una sola richiesta, quindi o entrano tutte o nessuna. */
+    async ripristina(modifiche) {
+      if (!modifiche.length) return;
+      if (cloud) {
+        if (!sb || !owner || !gestore() || !navigator.onLine || outbox.length) throw Object.assign(new Error('offline'), { userMsg: 'Serve la connessione: non ho cambiato niente.' });
+        const updated_at = new Date().toISOString();
+        const { error } = await sb.from('records').upsert(modifiche.map(m => ({ user_id: owner, kind: m.kind, id: m.id, data: m.data, deleted: m.deleted, updated_at })), { onConflict: 'user_id,kind,id' });
+        // con un codice ha risposto il database (tutto annullato); senza, la risposta si è persa e non si sa
+        if (error) { refresh(); throw Object.assign(new Error(error.message), { userMsg: error.code ? 'Il database ha rifiutato il ripristino: non è cambiato niente.' : 'La rete è caduta durante il ripristino: rifai l\'anteprima per vedere se è riuscito.' }); }
+      }
+      for (const m of modifiche) { const k = m.kind + '/' + m.id; if (m.deleted) recs.delete(k); else recs.set(k, { kind: m.kind, id: m.id, data: m.data }); }
+      changed(); salvaCache();
+    },
 
     async uploadFile(blob, nome) {
       const ext = ((nome || '').split('.').pop() || (blob.type.split('/')[1] || 'bin')).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
