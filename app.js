@@ -4959,8 +4959,9 @@ function boxPrevLavoro(x, kind) {
     ${p.oggetto ? `<div class="small prewrap">${esc(p.oggetto)}</div>` : ''}${vociPrevHtml(p)}
     <div class="row"><button type="button" class="btn sm dark" data-act="prevPdfDir" data-id="${p.id}">PDF</button>${p.firmato ? `<button type="button" class="btn sm" data-act="openPath" data-arg="${esc(p.firmato.path)}">Firmato</button>` : ''}<button type="button" class="btn sm" data-act="apriPrevLav" data-id="${p.id}">Apri</button>${kind === 'lavori' && (p.righe || []).length ? '<button type="button" class="btn sm" data-act="vociDaPrev">Usa le voci del preventivo</button>' : ''}<button type="button" class="btn sm ghost" data-act="scollegaLavPrev" data-id="${p.id}">Scollega</button></div></div>`; }
   const opz = [...S.preventivi].filter(q => { const j = lavoroDiPrev(q); return !j || j.id === x.id; }).sort((a, b) => String(b.data).localeCompare(a.data)).slice(0, 80);
-  if (!opz.length) return '';
-  return `<div class="fieldset collega" id="prevCollBox"><span class="fs-t">Preventivo</span>${F('Collega un preventivo', `<select name="prevColl" id="f_prevColl"><option value="">Nessuno</option>${opz.map(q => `<option value="${q.id}" data-cli="${esc(q.cliente?.nome || '')}" data-cid="${esc(q.clienteId || '')}">N. ${esc(q.numero || '')} · ${esc(q.cliente?.nome || '')} · ${fmtD(q.data, { day: 'numeric', month: 'short' })} · ${eur(totPrev(q).imponibile)}</option>`).join('')}</select>`)}
+  const crea = x.id ? `<div class="row"><button type="button" class="btn sm primary" data-act="prevDaLav" data-arg="${kind}" data-id="${esc(x.id)}">+ Crea un preventivo da questa scheda</button></div>` : '';
+  if (!opz.length) return crea ? `<div class="fieldset collega" id="prevCollBox"><span class="fs-t">Preventivo</span>${crea}</div>` : '';
+  return `<div class="fieldset collega" id="prevCollBox"><span class="fs-t">Preventivo</span>${crea}${F('Oppure collega un preventivo che hai già', `<select name="prevColl" id="f_prevColl"><option value="">Nessuno</option>${opz.map(q => `<option value="${q.id}" data-cli="${esc(q.cliente?.nome || '')}" data-cid="${esc(q.clienteId || '')}">N. ${esc(q.numero || '')} · ${esc(q.cliente?.nome || '')} · ${fmtD(q.data, { day: 'numeric', month: 'short' })} · ${eur(totPrev(q).imponibile)}</option>`).join('')}</select>`)}
     <div class="small muted" id="prevCollInfo"></div></div>`;
 }
 /** Nome del cliente senza forma societaria e punteggiatura, per riconoscere «Edilchieri» e «EDILCHIERI S.R.L.». */
@@ -5003,6 +5004,8 @@ function salvaPrev(fd) {
   d.clienteId = assicuraCliente(d.cliente.nome, { tipo: d.cliente.tipo, indirizzo: d.cliente.indirizzo, piva: d.cliente.piva, telefono: d.cliente.telefono, email: d.cliente.email });
   const id = store.put('preventivi', isNew ? null : p.id, d);
   aggiornaRichiestaPrev(d, id);
+  // nato da una posa o da un intervento: lo collego a quella scheda
+  if (d.daLavoro?.id) { const k = d.daLavoro.kind === 'interventi' ? 'interventi' : 'lavori', j = S[k].find(y => y.id === d.daLavoro.id); if (j && !j.preventivoId) store.put(k, j.id, { ...stripId(j), preventivoId: id }); }
   prevCtx = { p: { id, ...d }, isNew: false };
   return prevCtx.p;
 }
@@ -6319,6 +6322,16 @@ document.addEventListener('click', async e => {
     case 'scollegaPrev': { if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo per scollegare'; break; } const pid = prevCtx?.p?.id; scollegaPrev(pid); toast('Scollegato dal calendario'); sheetPrev(S.preventivi.find(x => x.id === pid)); break; }
     case 'apriLavPrev': { const x = S[arg].find(r => r.id === id); if (x) (arg === 'lavori' ? sheetLav : sheetInt)(x); break; }
     case 'prevPdfDir': { const q = S.preventivi.find(r => r.id === id); if (q) apriPdf('preventivo', q, null); break; }
+    case 'prevDaLav': {   // preventivo da una posa o da un intervento già in calendario: stessi dati, stesse voci
+      const k = arg === 'interventi' ? 'interventi' : 'lavori', x = S[k].find(y => y.id === id); if (!x) break;
+      const az = AZ(), rc = (x.clienteId && S.clienti.find(c => c.id === x.clienteId)) || trovaCliente(x.cliente) || {};
+      closeSheet();
+      sheetPrev({ numero: prossimoNumero(S.preventivi, TODAY.slice(0, 4)), data: TODAY, stato: 'bozza', validita: +az.validitaGiorni || 30, iva: az.ivaPredefinita, condizioni: true,
+        cliente: { nome: x.cliente || rc.nome || '', tipo: rc.tipo || 'finale', indirizzo: rc.indirizzo || '', piva: rc.piva || '', telefono: rc.telefono || x.telefono || '', email: rc.email || '' },
+        ...(x.clienteId || rc.id ? { clienteId: x.clienteId || rc.id } : {}), ...(x.sede ? { sede: x.sede } : {}),
+        riferimento: rifDi(x), cantiere: x.indirizzo || '', oggetto: (k === 'lavori' ? x.installato : x.descrizione) || '',
+        righe: JSON.parse(JSON.stringify(x.righe || [])), urgenza: !!x.urgenzaApplicata, perLavoro: k === 'interventi' ? 'intervento' : 'posa', daLavoro: { kind: k, id: x.id } });
+      toast('Preventivo compilato dalla scheda: controlla e salva'); break; }
     case 'apriPrevLav': { const q = S.preventivi.find(r => r.id === id); if (q) sheetPrev(q); break; }
     case 'scollegaLavPrev': { if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tocca di nuovo per scollegare'; break; } scollegaPrev(id); toast('Preventivo scollegato'); b.closest('.collega').remove(); break; }
     case 'vociDaPrev': {
