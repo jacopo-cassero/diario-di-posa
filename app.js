@@ -6,6 +6,7 @@ import { POSIZIONI } from './moduli-posizioni.js';
 import { creaCalendario } from './calendario-ics.js';
 import { testoPdf, leggiListino, confronta } from './listino-import.js';
 import { createStore } from './store.js';
+import { TIPI_COPIA, leggiCopia, confrontaCopia, modificheDa, stessoConfronto, creaCopia, nomeScheda, differenze } from './ripristino.js';
 import { pdfFirmatoLink, jpegDaDataUrl, quandoIt, testoFattura } from './firma-pdf.js';
 
 /* ---------- utilità ---------- */
@@ -1935,6 +1936,7 @@ document.addEventListener('change', e => {
   if (t.name === 'rv_tiro') { t.dataset.toccato = '1'; aggiornaStimaRiv(); }
   if (t.closest && t.closest('#rvRighe')) aggiornaStimaRiv();
   if (t.id === 'condPrivIn') { const f = t.files && t.files[0]; t.value = ''; if (f) importaCondPriv(f); }
+  if (t.id === 'copiaIn') { const f = t.files && t.files[0]; t.value = ''; if (f) f.text().then(anteprimaRipristino, () => toast('Non riesco a leggere il file')); }
   if (t.id === 'listinoIn') { const f = t.files && t.files[0]; t.value = ''; if (f) importaListino(f); }
   if (t.id === 'f_euroKmPag') { const v = n2(t.value); store.put('cfg', 'listino', { ...LIST(), euroKm: v }); toast('Trasferta salvata'); }
   if (t.id === 'listinoPdfIn') { const f = t.files && t.files[0]; t.value = ''; if (f) caricaListinoPdf(f); }
@@ -4003,15 +4005,84 @@ function pushState() {
   if (!CFG.vapidPublicKey || store.st.mode === 'demo') return 'notready';
   return Notification.permission;
 }
-/** Elenco dei backup notturni nella cartella privata del titolare. */
+/** Elenco dei backup notturni (e delle copie fatte prima di un ripristino) nella cartella privata del titolare. */
 async function caricaBackup() {
   const box = $('#backupLista'); if (!box || store.st.mode === 'demo' || box.dataset.ok) return;
   box.dataset.ok = '1';
+  const riga = (f, prima) => { const m = f.nome.match(/(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})/); return `<div class="row between"><span>${prima}${m ? `${+m[3]}/${+m[2]}/${m[1]} alle ${m[4]}:${m[5]}` : esc(f.nome)}</span><span class="row"><button type="button" class="btn sm" data-act="backupScarica" data-arg="${esc(f.path)}">Scarica</button><button type="button" class="btn sm" data-act="backupRipristina" data-arg="${esc(f.path)}">Ripristina</button></span></div>`; };
   try {
-    const L = (await store.elencoFile(`${store.owner()}/backup`)).filter(f => /^backup-.*\.json$/.test(f.nome)).reverse();
-    box.innerHTML = L.length ? L.slice(0, 7).map((f, i) => { const m = f.nome.match(/backup-(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})/); return `<div class="row between"><span>${i === 0 ? '<b>Ultimo:</b> ' : ''}${m ? `${+m[3]}/${+m[2]}/${m[1]} alle ${m[4]}:${m[5]}` : esc(f.nome)}</span><button type="button" class="btn sm" data-act="backupScarica" data-arg="${esc(f.path)}">Scarica</button></div>`; }).join('') + (L.length > 7 ? `<span class="muted">e altri ${L.length - 7} più vecchi</span>` : '')
-      : '<span class="muted">Il primo backup automatico arriva stanotte.</span>';
+    const tutti = (await store.elencoFile(`${store.owner()}/backup`)).reverse();
+    const L = tutti.filter(f => /^backup-.*\.json$/.test(f.nome)), P = tutti.filter(f => /^prima-del-ripristino-.*\.json$/.test(f.nome));
+    box.innerHTML = (L.length ? L.slice(0, 7).map((f, i) => riga(f, i === 0 ? '<b>Ultimo:</b> ' : '')).join('') + (L.length > 7 ? `<span class="muted">e altri ${L.length - 7} più vecchi</span>` : '')
+      : '<span class="muted">Il primo backup automatico arriva stanotte.</span>')
+      + (P.length ? `<b>Copie fatte prima di un ripristino</b>${P.slice(0, 5).map(f => riga(f, '')).join('')}` : '');
   } catch { box.innerHTML = '<span class="muted">Non riesco a leggere i backup: controlla la rete.</span>'; box.dataset.ok = ''; }
+}
+async function ripristinaDaArchivio(path) {
+  toast('Leggo la copia…');
+  let testo;
+  try { const r = await fetch(await store.fileUrl(path)); if (!r.ok) throw new Error('http'); testo = await r.text(); }
+  catch { toast('Copia non disponibile, riprova'); return; }
+  await anteprimaRipristino(testo);
+}
+/** Mostra cosa cambierebbe ripristinando la copia: finché non confermi non si salva niente. */
+async function anteprimaRipristino(testo) {
+  if (!GESTORE()) return;
+  let copia;
+  try { copia = leggiCopia(testo); } catch (e) { toast(e.userMsg || 'Non riesco a leggere la copia'); return; }
+  if (store.st.mode !== 'demo' && copia.titolare && copia.titolare !== store.owner()) { toast('Questa copia è di un altro account: non la ripristino'); return; }
+  toast('Confronto con i dati di adesso…');
+  if (!(await store.allineato())) { toast('Serve la connessione, con tutto sincronizzato. Riprova'); return; }
+  mostraRipristino(copia, confrontaCopia(copia, store.fotografia()));
+}
+function mostraRipristino(copia, c) {
+  const demo = store.st.mode === 'demo';
+  const quando = copia.creato ? new Date(copia.creato).toLocaleString('it-IT', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'data sconosciuta';
+  const nomi = { amm: Object.fromEntries(AMM), stato: Object.fromEntries(STATI), urgenza: Object.fromEntries(URG) };
+  const elenco = (id, titolo, L, riga) => L.length ? tend(id, titolo, L.length, TIPI_COPIA.map(([k, nome]) => { const X = L.filter(x => x.kind === k); return X.length ? `<div><b>${nome} (${X.length})</b>${X.map(x => `<div class="small" style="padding:4px 0;overflow-wrap:anywhere">${riga(x)}</div>`).join('')}</div>` : ''; }).join('')) : '';
+  const nome = x => esc(nomeScheda(x.kind, x.id, x.dopo || x.prima));
+  const firme = c.cambiano.filter(x => x.perdeFirma);
+  const avvisi = [
+    firme.length && `<div class="notice"><b>Attenzione: ${firme.length === 1 ? 'una scheda firmata o accettata' : `${firme.length} schede firmate o accettate`}</b> dopo la copia ${firme.length === 1 ? 'tornerebbe' : 'tornerebbero'} senza firma: ${firme.slice(0, 5).map(nome).join('; ')}${firme.length > 5 ? '…' : ''}</div>`,
+    !demo && !copia.titolare && '<div class="notice">Questa copia non dice di quale account è: controlla che sia la tua.</div>',
+    copia.scartate && `<div class="notice">${copia.scartate === 1 ? 'Una scheda della copia non si legge e verrà saltata' : `${copia.scartate} schede della copia non si leggono e verranno saltate`}.</div>`,
+  ].filter(Boolean).join('');
+  const intro = `<div>Copia del <b>${esc(quando)}</b>, con ${copia.righe.length} schede. ${c.uguale} sono già uguali a adesso.</div>`;
+  if (!c.tornano.length && !c.cambiano.length && !c.soloOra.length) { openSheet('Ripristina una copia', `${intro}${avvisi}<div class="notice">Non c'è niente da ripristinare: i dati di adesso sono uguali alla copia.</div>`, null); return; }
+  openSheet('Ripristina una copia', `${intro}${avvisi}
+    ${elenco('ripTornano', 'Tornano: adesso non ci sono', c.tornano, nome)}
+    ${elenco('ripCambiano', 'Cambiano: tornano com\'erano', c.cambiano, x => `${nome(x)}<div class="muted">${differenze(x.prima, x.dopo, nomi).map(esc).join(' · ')}</div>`)}
+    ${elenco('ripSolo', 'Ci sono solo adesso', c.soloOra, nome)}
+    ${c.soloOra.length ? `<label class="radiorow"><input type="checkbox" name="ripTogli"><span><b>Togli anche quelle che ci sono solo adesso (${c.soloOra.length})</b><small>Se non spunti, restano dove sono.</small></span></label>` : ''}
+    <div class="small muted">Non vengono toccati: foto e PDF, accessi, prenotazioni e richieste dei rivenditori, documenti già mandati, link d'invito e calendario dell'iPhone. Se una foto è stata eliminata dopo la copia, la scheda torna ma la foto no.</div>
+    <div class="small muted">${demo ? 'Prima di cambiare i dati, l\'app scarica una copia di quelli di adesso.' : 'Prima di cambiare i dati, l\'app salva una copia di quelli di adesso nella tua cartella privata: la ritrovi qui, sotto «Copie fatte prima di un ripristino».'}</div>
+    <label class="radiorow"><input type="checkbox" name="ripOk"><span><b>Ho controllato e voglio ripristinare</b><small>${demo ? 'Cambia i dati su questo dispositivo.' : 'Cambia i dati su tutti i dispositivi.'}</small></span></label>`,
+  async fd => {
+    if (!fd.get('ripOk')) throw Object.assign(new Error('conferma'), { userMsg: 'Spunta «Ho controllato e voglio ripristinare»' });
+    const modifiche = modificheDa(c, !!fd.get('ripTogli'));
+    if (!modifiche.length) throw Object.assign(new Error('niente'), { userMsg: 'Così non cambia niente: spunta anche «Togli» oppure annulla' });
+    if (!(await store.allineato())) throw Object.assign(new Error('rete'), { userMsg: 'Serve la connessione: non ho cambiato niente' });
+    const attuali = store.fotografia(), ora = confrontaCopia(copia, attuali);
+    if (!stessoConfronto(c, ora)) { mostraRipristino(copia, ora); throw Object.assign(new Error('cambiati'), { userMsg: 'Nel frattempo i dati sono cambiati: ricontrolla l\'anteprima' }); }
+    await salvaPrimaDelRipristino(attuali);
+    await store.ripristina(modifiche);
+    toast(modifiche.length === 1 ? 'Ripristinata 1 scheda' : `Ripristinate ${modifiche.length} schede`);
+  }, { saveLabel: 'Ripristina' });
+}
+/** Copia dei dati di adesso, riletta per essere sicuri che ci sia davvero. Se non riesce, il ripristino si ferma. */
+async function salvaPrimaDelRipristino(attuali) {
+  const adesso = new Date(), copia = JSON.stringify(creaCopia(attuali, store.owner() || '', adesso.toISOString()));
+  const nome = `prima-del-ripristino-${adesso.toLocaleString('sv-SE', { timeZone: 'Europe/Rome' }).replace(' ', '_').replace(/:/g, '-')}.json`;
+  const blob = new Blob([copia], { type: 'application/json' });
+  if (store.st.mode === 'demo') {
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: nome });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return;
+  }
+  try {
+    const r = await fetch(await store.fileUrl(await store.caricaFisso(`backup/${nome}`, blob)));
+    if (!r.ok || await r.text() !== copia) throw new Error('copia diversa');
+  } catch (e) { console.warn(e); throw Object.assign(new Error('copia'), { userMsg: 'Non riesco a salvare la copia di sicurezza: non ho cambiato niente' }); }
 }
 function rSet() {
   const ps = pushState();
@@ -4020,7 +4091,8 @@ function rSet() {
   <section class="stack"><h3>Backup dei dati</h3>
     <div class="panel stack"><div class="small muted">Ogni notte l'app salva una copia di tutti i dati (lavori, interventi, clienti, preventivi, consuntivi, moduli, accessi) nella tua cartella privata e tiene le ultime 30. Foto e PDF restano salvati dove sono. Puoi anche scaricare una copia adesso e tenerla sul computer.</div>
       <div id="backupLista" class="stack small"><span class="muted">${store.st.mode === 'demo' ? 'Nella modalità prova i backup non ci sono.' : 'Carico l\'elenco…'}</span></div>
-      <div class="row"><button class="btn sm primary" data-act="backupOra" type="button">${svg('doc', 'i')} Scarica una copia adesso</button></div></div>
+      <div class="row"><button class="btn sm primary" data-act="backupOra" type="button">${svg('doc', 'i')} Scarica una copia adesso</button><label class="btn sm">Ripristina da un file<input type="file" id="copiaIn" accept="application/json,.json" hidden></label></div>
+      <div class="small muted">Prima di ripristinare vedi cosa cambia e devi confermare.</div></div>
   </section>
   <section class="stack"><h3>Calendario sull'iPhone e cantieri</h3>
     ${boxCalendario()}
@@ -6071,9 +6143,10 @@ document.addEventListener('click', async e => {
     }
     case 'riprogModo': { const senza = arg === 'senza'; document.querySelectorAll('[data-act="riprogModo"]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.arg === arg))); $('#f_rmodo').value = arg; $('#rDataBox').hidden = senza; $('#rSenzaBox').hidden = !senza; const sb = $('#saveBtn'); if (sb) { sb.textContent = senza ? 'Metti da programmare' : 'Riprogramma'; sb.dataset.l = sb.textContent; } break; }
     case 'backupScarica': scaricaFile(arg, arg.split('/').pop()); break;
+    case 'backupRipristina': ripristinaDaArchivio(arg); break;
     case 'backupOra': {
       // copia locale di tutto quello che l'app ha in memoria (gli stessi dati del database)
-      const dati = { app: 'Diario di Posa', versione: 1, creato: new Date().toISOString(), copiaDa: 'app', dati: JSON.parse(JSON.stringify(S)), accessi: GESTORE() ? { membri: ACC.membri, prenotazioni: ACC.pren, richieste_preventivo: ACC_PREV.L } : null };
+      const dati = { app: 'Diario di Posa', versione: 1, creato: new Date().toISOString(), copiaDa: 'app', titolare: store.owner() || '', dati: JSON.parse(JSON.stringify(S)), accessi: GESTORE() ? { membri: ACC.membri, prenotazioni: ACC.pren, richieste_preventivo: ACC_PREV.L } : null };
       const blob = new Blob([JSON.stringify(dati)], { type: 'application/json' });
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `Diario di Posa - backup ${TODAY}.json` });
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
