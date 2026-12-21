@@ -1162,6 +1162,14 @@ async function guardaFile(path, nome) {
   }
   scaricaFile(path, nome);
 }
+/** Salva un PDF sul telefono o sul computer: su iPhone e Android apre «Condividi» (Salva su File), altrove lo scarica. */
+async function salvaSulDispositivo(bytes, nome) {
+  const file = new File([bytes], nome, { type: 'application/pdf' });
+  const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (mobile && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: nome }); return; }
+  const u = URL.createObjectURL(file), l = Object.assign(document.createElement('a'), { href: u, download: nome });
+  document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
 async function scaricaFile(path, nome) {
   try {
     toast('Scarico…');
@@ -1979,8 +1987,12 @@ document.addEventListener('click', async e => {
     case 'pdfvChiudi': chiudiPdfRiv(); break;
     case 'pdfvScarica': {
       const nome = String(VIS.titolo || 'Documento').replace(/[\/\\:*?"<>|]+/g, '-').replace(/\.pdf$/i, '') + '.pdf';
-      if (String(VIS.path).startsWith('mem:') && VIS.bytes) { const u = URL.createObjectURL(new Blob([VIS.bytes], { type: 'application/pdf' })); const l = document.createElement('a'); l.href = u; l.download = nome; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
-      else if (VIS.path) scaricaFile(VIS.path, nome);
+      // prima apriva il visore di sotto (coperto da questo): ora salva davvero il file
+      try {
+        toast('Scarico…');
+        const bytes = VIS.bytes || (VIS.path && !String(VIS.path).startsWith('mem:') ? await bytesDi(VIS.path) : null); if (!bytes) throw new Error('vuoto');
+        await salvaSulDispositivo(bytes, nome);
+      } catch (e) { if (e?.name !== 'AbortError') toast('Non riesco a scaricarlo, riprova'); }
       break;
     }
     case 'firmaUsaSalvata': { const v = firmaSalvata(); if (v) { $('#f_firmaRiv').value = v; document.querySelector('canvas.pad[data-for="firmaRiv"]')?._mostra?.(); } break; }
