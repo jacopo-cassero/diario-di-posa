@@ -1026,10 +1026,10 @@ function chipScad(x, perRiv) {
 const pesoFile = b => b > 1e6 ? `${num(b / 1e6, 1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
 /** I rapporti di cantiere messi nelle aree dei rivenditori, divisi per rivenditore. */
 const RAPP = { lista: null, err: '' };
-/** Nome senza forma societaria, come lo calcola il database (_nome_base): «EDILCHIERI S.R.L.» = «edilchieri». */
+/** Nome senza forma societaria, come lo calcola il database (_nome_base): «INFISSI ESEMPIO S.R.L.» = «infissi esempio». */
 const nomeBaseDb = t => String(t || '').toLowerCase().replace(/[.,'"&()\-]/g, ' ').replace(/\b(s ?r ?l ?s?|s ?p ?a|s ?n ?c|s ?a ?s|srls|di|ditta|impresa)\b/g, ' ').replace(/\s+/g, ' ').trim();
 const sedeDi = m => String(m?.sede || '').trim();
-/** «EDILCHIERI SRL · Torino» per gli accessi con una sede. */
+/** «INFISSI ESEMPIO SRL · Torino» per gli accessi con una sede. */
 const conSede = (nome, m) => sedeDi(m) ? `${nome} · ${sedeDi(m)}` : nome;
 /** Stessa chiave della funzione _gruppo_riv su Supabase: azienda e, se c'è, sede (le sedi non si vedono tra loro). */
 const chiaveGruppo = m => (m.cliente_id ? 'c:' + m.cliente_id : nomeBaseDb(m.cliente_nome || m.azienda || m.nome) ? 'n:' + nomeBaseDb(m.cliente_nome || m.azienda || m.nome) : 'u:' + m.user_id) + (sedeDi(m) ? '|s:' + sedeDi(m).toLowerCase() : '');
@@ -2945,7 +2945,7 @@ function rInt() {
   <div class="stack">${L.slice(0, sel ? L.length : quanti('int-' + f)).map(i => voceInt(i, sel, open)).join('') || `<div class="empty">${f === 'daprog' ? 'Nessun intervento da programmare.<br><span class="small">Quando crei un intervento senza data intervento, finisce qui.</span>' : 'Nessun intervento in questa lista.<br><span class="small">Segna qui riparazioni, regolazioni e chiamate in garanzia, con urgenza e stato.</span>'}</div>`}${sel ? '' : altri('int-' + f, L.length)}</div>`}`;
 }
 const voceInt = (i, sel, open) => sel ? `<label class="selcard"><input type="checkbox" class="intChk" data-id="${esc(i.id)}" ${sel.has(i.id) ? 'checked' : ''} ${open(i) ? '' : 'disabled'}>${intCard(i)}</label>` : intCard(i);
-/** Il comune da un indirizzo scritto a mano («Via Roma 3, Chieri (To)», «TORINO VIA CAPELLI 95», «Strada X 15 10023 Chieri TO Italia»). */
+/** Il comune da un indirizzo scritto a mano («Via Roma 3, Chieri (To)», «TORINO VIA ROMA 5», «Strada X 15 10100 Torino TO Italia»). */
 const STRADE = /^(via|viale|corso|c\.so|strada|str\.|piazza|p\.zza|largo|vicolo|località|localita'?|loc\.|regione|borgata|frazione|fraz\.|borgo|lungo\w*|piazzale|contrada|cascina)\b/i;
 function comuneInd(ind) {
   let s = String(ind || '').replace(/[\u200b-\u200f\u202a-\u202e]/g, '').replace(/\b\d+\s*°\s*piano\b.*$/i, '').replace(/[,\s]*\bitalia\s*$/i, '').trim();
@@ -4964,7 +4964,7 @@ function boxPrevLavoro(x, kind) {
   return `<div class="fieldset collega" id="prevCollBox"><span class="fs-t">Preventivo</span>${crea}${F('Oppure collega un preventivo che hai già', `<select name="prevColl" id="f_prevColl"><option value="">Nessuno</option>${opz.map(q => `<option value="${q.id}" data-cli="${esc(q.cliente?.nome || '')}" data-cid="${esc(q.clienteId || '')}">N. ${esc(q.numero || '')} · ${esc(q.cliente?.nome || '')} · ${fmtD(q.data, { day: 'numeric', month: 'short' })} · ${eur(totPrev(q).imponibile)}</option>`).join('')}</select>`)}
     <div class="small muted" id="prevCollInfo"></div></div>`;
 }
-/** Nome del cliente senza forma societaria e punteggiatura, per riconoscere «Edilchieri» e «EDILCHIERI S.R.L.». */
+/** Nome del cliente senza forma societaria e punteggiatura, per riconoscere «Infissi Esempio» e «INFISSI ESEMPIO S.R.L.». */
 const nomeBase = s => normNome(s).replace(/[.,'"&()-]/g, ' ').replace(/\b(s\s?r\s?l\s?s?|s\s?p\s?a|s\s?n\s?c|s\s?a\s?s|srls|di|e figli|ditta|impresa)\b/g, ' ').replace(/\s+/g, ' ').trim();
 function stessoCliente(nomeA, idA, nomeB, idB) {
   if (idA && idB) return idA === idB;
@@ -5194,12 +5194,12 @@ function rCliente(c) {
    Un cantiere = stesso indirizzo e stesso riferimento (cliente finale); un intervento nato da una posa (cantiereId) va nella cartella della posa.
    Dentro: la posa, poi Intervento 1, 2, 3… con quello che è stato fatto ogni volta. */
 /* Un cantiere = la scheda del lavoro e quello che nasce da lì (interventi con cantiereId, moduli collegati).
-   Due lavori diversi vanno insieme solo con lo stesso indirizzo E lo stesso cliente finale («Rocca» = «Claudia Rocca»):
-   in via Mazzini 30 il cantiere Rossi e il cantiere Bianchi restano due cartelle. */
+   Due lavori diversi vanno insieme solo con lo stesso indirizzo E lo stesso cliente finale («Rossi» = «Maria Rossi»):
+   in via Roma 12 il cantiere Rossi e il cantiere Bianchi restano due cartelle. */
 const normInd = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const indValido = s => { const n = normInd(s); return n.length >= 6 && /\d/.test(n) ? n : ''; };
 const indModulo = m => m?.valori?.indirizzo_cantiere || m?.valori?.indirizzo || m?.valori?.cantiere || '';
-/** Stesso cliente finale: uguale, oppure uno contiene l'altro a parole intere (Rocca / Claudia Rocca). */
+/** Stesso cliente finale: uguale, oppure uno contiene l'altro a parole intere (Rossi / Maria Rossi). */
 function stessoRif(a, b) {
   a = normInd(a); b = normInd(b); if (!a || !b) return false; if (a === b) return true;
   const [corto, lungo] = a.length < b.length ? [a, b] : [b, a];
@@ -5251,7 +5251,7 @@ function cantieriCliente(c, k) {
   // il cliente finale: i lavori fatti per lui tramite un rivenditore o un'impresa
   const tramite = !nome ? [] : [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))]
     .filter(({ x }) => normNome(rifDi(x)) === nome && x.clienteId !== c.id && normNome(x.cliente) !== nome).map(it => ({ ...it, tramite: true }));
-  // stesso indirizzo e stesso cliente finale di uno dei suoi lavori (Bracco «Rocca» ↔ Claudia Rocca), o il lavoro a cui è collegato un suo modulo
+  // stesso indirizzo e stesso cliente finale di uno dei suoi lavori (rivenditore «Rossi» ↔ Maria Rossi), o il lavoro a cui è collegato un suo modulo
   const tutti = [...S.lavori.map(x => ({ kind: 'lavori', x })), ...S.interventi.map(x => ({ kind: 'interventi', x }))];
   const firme = suoi.map(it => [indValido(it.x.indirizzo), rifDi(it.x) || c.nome]).filter(([i]) => i);
   const refMod = new Set(k.mod.map(m => m.ref?.id).filter(Boolean));
