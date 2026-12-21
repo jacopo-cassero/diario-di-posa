@@ -28,7 +28,7 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public._lavoro_del_rivenditore(public.membri, jsonb, text) from public, anon, authenticated;
 
--- il nome con cui ti arrivano gli avvisi: «EDILCHIERI SRL · Torino»
+-- il nome con cui ti arrivano gli avvisi: «INFISSI ESEMPIO SRL · Torino»
 create or replace function public._nome_riv(m public.membri) returns text
 language sql stable set search_path = '' as $$
   select coalesce(nullif(m.azienda, ''), nullif(m.nome, ''), 'Rivenditore') || coalesce(' · ' || nullif(btrim(coalesce(m.sede, '')), ''), '')

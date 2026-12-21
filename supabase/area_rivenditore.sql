@@ -5,7 +5,7 @@
 alter table public.membri add column if not exists cliente_id text;
 alter table public.membri add column if not exists cliente_nome text;
 
--- nome senza forma societaria e punteggiatura: «EDILCHIERI S.R.L.» = «Edilchieri»
+-- nome senza forma societaria e punteggiatura: «INFISSI ESEMPIO S.R.L.» = «Infissi Esempio»
 create or replace function public._nome_base(s text) returns text
 language sql immutable set search_path = '' as $$
   select btrim(regexp_replace(regexp_replace(regexp_replace(lower(coalesce(s, '')), '[.,''"&()\-]', ' ', 'g'),
