@@ -762,3 +762,5 @@ details.cantf>summary .tend-t .i{flex:none}
 .cantvoce[open]>summary{border-bottom:1px solid var(--line)}
 .cantvoce>.cv-c{padding:8px 12px 12px;gap:6px}
 .cantvoce .thumbs img{width:72px;height:72px;object-fit:cover;border-radius:8px}
+
+.mk.ev-app{background:var(--altro)} .evcard.ev-app{border-left-color:var(--altro)} .evchip.ev-app{background:var(--altro-bg);color:var(--altro)}

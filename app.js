@@ -2398,8 +2398,8 @@ document.addEventListener('submit', async e => {
 
 /* ---------- schede ---------- */
 /* ---------- impegni: ferie, fiere, corsi ---------- */
-const TIPI_EV = [['ferie', 'Ferie'], ['fiera', 'Fiera'], ['corso', 'Corso'], ['altro', 'Altro impegno']];
-const tipoEv = k => (TIPI_EV.find(t => t[0] === k) || TIPI_EV[3])[1];
+const TIPI_EV = [['app', 'Appuntamento'], ['ferie', 'Ferie'], ['fiera', 'Fiera'], ['corso', 'Corso'], ['altro', 'Altro impegno']];
+const tipoEv = k => (TIPI_EV.find(t => t[0] === k) || TIPI_EV[4])[1];
 const inEv = (e, k) => k >= e.data && k <= (e.dataFine || e.data);
 const evDel = k => S.eventi.filter(e => inEv(e, k));
 function eventoCard(e) {
@@ -2412,11 +2412,12 @@ function eventoCard(e) {
   </div>`;
 }
 function sheetEvento(e, giorno) {
-  const isNew = !e; e = e || { tipo: 'ferie', data: giorno || UI.day };
+  const isNew = !e; e = e || { tipo: 'app', data: giorno || UI.day };
   openSheet(isNew ? 'Nuovo impegno' : (e.titolo || tipoEv(e.tipo)), `
     <div class="seg evseg" role="group" aria-label="Tipo">${TIPI_EV.map(([k, l]) => `<button type="button" data-act="evTipo" data-arg="${k}" aria-pressed="${e.tipo === k}">${l}</button>`).join('')}</div>
     <input type="hidden" id="f_etipo" name="etipo" value="${esc(e.tipo)}">
-    ${F('Descrizione', inp('etitolo', e.titolo, 'text', 'placeholder="Es. Ferie estive, Fiera MADE Expo, Corso PosaClima"'))}
+    <div class="small muted">Solo tuo: i rivenditori vedono quel giorno come occupato, senza sapere cosa fai, e non parte nessun avviso.</div>
+    ${F('Descrizione', inp('etitolo', e.titolo, 'text', 'placeholder="Es. Caricare materiale in magazzino, Ferie, Fiera MADE Expo"'))}
     <div class="g2">${F('Dal giorno', inp('edata', e.data, 'date', 'required'))}${F('Al giorno', inp('edataFine', e.dataFine, 'date'))}</div>
     <div class="g2">${F('Luogo', inp('eluogo', e.luogo))}${F('Orario', inp('eorario', e.orario, 'text', 'placeholder="Es. 9:00–17:00"'))}</div>
     <div class="g2">${F('Costo €', inp('ecosto', e.costo, 'number', 'placeholder="Iscrizione, ingresso…"'))}<span></span></div>
@@ -2427,7 +2428,7 @@ function sheetEvento(e, giorno) {
     const d = { ...stripId(e), tipo: fd.get('etipo'), titolo: fd.get('etitolo').trim(), data: da, dataFine: a && a > da ? a : '', luogo: fd.get('eluogo').trim(), orario: fd.get('eorario').trim(), costo: n2(fd.get('ecosto')), note: fd.get('enote').trim() };
     store.put('eventi', isNew ? null : e.id, d);
     UI.day = da; UI.month = da.slice(0, 7);
-    toast(`${tipoEv(d.tipo)} salvat${d.tipo === 'ferie' ? 'e' : d.tipo === 'altro' ? 'o' : 'a'}`);
+    toast(`${tipoEv(d.tipo)} salvat${d.tipo === 'ferie' ? 'e' : ['altro', 'app'].includes(d.tipo) ? 'o' : 'a'}: giornata occupata`);
   }, { del: isNew ? null : async () => { store.drop('eventi', e.id); toast('Impegno eliminato'); } });
 }
 const cliDi = x => (x.clienteId && S.clienti.find(c => c.id === x.clienteId)) || trovaCliente(x.cliente);
@@ -2879,7 +2880,7 @@ function giornoHtml(k) {
   const cc = UI.calCli && S.clienti.find(c => c.id === UI.calCli);
   const mioCli = x => !cc || x.clienteId === cc.id || (!x.clienteId && normNome(x.cliente) === normNome(cc.nome));
   const dl = S.lavori.filter(mioCli).filter(l => inPosa(l, k)), di = S.interventi.filter(mioCli).filter(i => intNelGiorno(i, k)), de = evDel(k);
-  return `<div class="row giornobtn"><button class="btn primary sm" data-act="newLav" type="button">${svg('plus')} Posa</button><button class="btn sm" data-act="newInt" data-arg="${k}" type="button">+ Intervento</button><button class="btn sm" data-act="newEv" data-arg="${k}" type="button">+ Ferie, fiera, corso</button><button class="btn sm forsebtn" data-act="newForse" data-arg="${k}" type="button">? Data in forse</button></div>
+  return `<div class="row giornobtn"><button class="btn primary sm" data-act="newLav" type="button">${svg('plus')} Posa</button><button class="btn sm" data-act="newInt" data-arg="${k}" type="button">+ Intervento</button><button class="btn sm" data-act="newEv" data-arg="${k}" type="button">+ Appuntamento, ferie…</button><button class="btn sm forsebtn" data-act="newForse" data-arg="${k}" type="button">? Data in forse</button></div>
     ${elencoGiorno(dl, di, de)}`;
 }
 function apriGiorno(k) {
