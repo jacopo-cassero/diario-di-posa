@@ -2296,11 +2296,13 @@ async function caricaImmagini() {
 }
 
 /* ---------- render ---------- */
-/** I preventivi già diventati posa o intervento escono dalla cartella Preventivi del rivenditore (il PDF resta nella scheda del cantiere). */
+/** I preventivi già diventati posa o intervento escono dalla cartella Preventivi del rivenditore (il PDF resta nella scheda del cantiere).
+    Solo quando hanno già una risposta: un preventivo collegato a una posa ma ancora da firmare deve restare lì, se no il rivenditore non lo può firmare. */
 let prevTolti = '';
 function togliPrevDalleCartelle() {
   if (!GESTORE() || store.st.mode === 'demo' || !store.st.lastSync || !navigator.onLine) return;
-  const ids = [...new Set([...S.lavori, ...S.interventi].map(x => x.preventivoId).filter(Boolean))].sort(), chiave = ids.join(',');
+  const risposto = id => { const p = S.preventivi.find(q => q.id === id); return !!p && (['accettato', 'rifiutato'].includes(p.stato) || !!p.firmato || !!p.esitoRiv); };
+  const ids = [...new Set([...S.lavori, ...S.interventi].map(x => x.preventivoId).filter(Boolean))].filter(risposto).sort(), chiave = ids.join(',');
   if (!ids.length || chiave === prevTolti) return; prevTolti = chiave;
   store.tabella('documenti_cliente').delete().eq('kind', 'preventivi').in('lavoro_id', ids)
     .then(({ error }) => { if (error) { console.warn(error); prevTolti = ''; } }, () => { prevTolti = ''; });
