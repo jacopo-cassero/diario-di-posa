@@ -2683,7 +2683,7 @@ function rTodo() {
 const perLavoroDi = p => p.perLavoro === 'intervento' ? 'intervento' : 'posa';
 const prevDaProgrammare = tipo => S.preventivi.filter(p => p.stato === 'accettato' && perLavoroDi(p) === tipo && !p.nonProgrammare && !lavoroDiPrev(p) && !(tipo === 'intervento' && p.intCreato));
 function datiDaPrev(p) {
-  return { cliente: p.cliente?.nome || '', clienteId: p.clienteId || '', riferimento: p.riferimento || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', telefono: p.telefonoCantiere || p.cliente?.telefono || '',
+  return { cliente: p.cliente?.nome || '', clienteId: p.clienteId || '', riferimento: p.riferimento || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', telefono: p.telefonoCantiere || (p.richiestaRiv && ACC_PREV.L.find(r => r.id === p.richiestaRiv)?.telefono) || p.cliente?.telefono || '',
     righe: p.righe || [], allegati: p.firmato ? [p.firmato] : [], preventivoId: p.id, amm: 'da_cons', ...(p.sede ? { sede: p.sede } : {}) };
 }
 /** Posa o intervento già in calendario con lo stesso riferimento (e cliente) di un preventivo accettato e libero: li collego da solo.
@@ -4897,7 +4897,7 @@ function sheetPrev(p) {
       <div class="g2">${F('P. IVA / Codice fiscale', inp('cpiva', c.piva))}${F('Telefono', inp('ctel', c.telefono, 'tel'))}</div>
       ${F('Email', inp('cemail', c.email, 'email'))}
     </div>
-    <div class="g2">${F('Indirizzo del cantiere', inp('cantiere', p.cantiere, 'text', 'placeholder="Se diverso da quello del cliente"'))}${F('Cellulare del cliente finale', inp('telefonoCantiere', p.telefonoCantiere || '', 'tel', 'placeholder="Chi apre in cantiere" inputmode="tel"'))}</div>
+    <div class="g2">${F('Indirizzo del cantiere', inp('cantiere', p.cantiere, 'text', 'placeholder="Se diverso da quello del cliente"'))}${F('Cellulare del cliente finale', inp('telefonoCantiere', p.telefonoCantiere || (p.richiestaRiv && ACC_PREV.L.find(r => r.id === p.richiestaRiv)?.telefono) || '', 'tel', 'placeholder="Chi apre in cantiere" inputmode="tel"'))}</div>
     ${F('Oggetto', `<textarea id="f_oggetto" name="oggetto" placeholder="Es. Posa di 6 finestre e 2 portefinestre con smontaggio dei vecchi serramenti">${esc(p.oggetto || '')}</textarea>`)}
     ${kmBox(separaKm(p.righe).km, separaKm(p.righe).euro)}
     ${righeBox(separaKm(p.righe).altre, 'prev', { urgenza: !!p.urgenza, iva: p.iva })}
