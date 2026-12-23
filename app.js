@@ -1336,7 +1336,7 @@ function sheetPrevRiv(r = null) {
       : `<div class="small muted">Correggi, aggiungi o togli quello che serve: l'installatore viene avvisato e vede che cosa è cambiato. Non serve mandare una seconda richiesta.</div>`}
     <div class="fieldset"><span class="fs-t">Cantiere</span>
       ${F('Luogo del cantiere', inp('rv_luogo', r?.indirizzo || '', 'text', 'placeholder="Comune e indirizzo"'))}
-      <div class="g2">${F('Cliente finale', inp('rv_cliente', r?.cliente || '', 'text', 'placeholder="Facoltativo"'))}${F('Telefono', inp('rv_tel', r?.telefono || '', 'tel', 'placeholder="Facoltativo"'))}</div>
+      <div class="g2">${F('Cliente finale', inp('rv_cliente', r?.cliente || '', 'text', 'placeholder="Facoltativo"'))}${F('Cellulare del cliente', inp('rv_tel', r?.telefono || '', 'tel', 'placeholder="Es. 333 123 4567" inputmode="tel" autocomplete="off"'))}</div>
       <div class="g2">${F('Piano', sel('rv_piano', piani.map(p => [p, p]), r?.piano || 'Piano terra'))}${F('Ascensore', sel('rv_asc', [['', '—'], ['Sì', 'Sì'], ['No', 'No']], r?.ascensore || ''))}</div>
       ${tog('rv_tiro', 'Serve il tiro al piano', !!r?.tiro)}
     </div>
@@ -1426,7 +1426,7 @@ function modRivHtml(x, kind) {
 const corto = (t, n = 160) => { t = String(t ?? '').trim(); return t.length > n ? t.slice(0, n).trimEnd() + '…' : t; };
 const quandoMod = ts => new Date(ts).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const righeRichTesto = r => (r.righe || []).map(x => `${num(x.qta)} ${x.descr || x.voce}${x.vecchio ? ' (' + x.vecchio + ')' : ''}`).join(', ');
-const CAMPI_RICH = [['indirizzo', 'Luogo'], ['cliente', 'Cliente finale'], ['telefono', 'Telefono'], ['piano', 'Piano'], ['ascensore', 'Ascensore'], ['note', 'Note', true]];
+const CAMPI_RICH = [['indirizzo', 'Luogo'], ['cliente', 'Cliente finale'], ['telefono', 'Cellulare del cliente'], ['piano', 'Piano'], ['ascensore', 'Ascensore'], ['note', 'Note', true]];
 /** Differenze tra com'era una richiesta e com'è adesso: [{ tipo: 'piu' | 'meno' | 'cambia', testo }]. */
 function diffRich(prima, dopo) {
   const out = [], t = v => String(v ?? '').trim();
@@ -1836,6 +1836,7 @@ function cardRichPrev(r) {
   const pz = righeRichTesto(r), nov = novitaRich(r);
   return `<div class="card"><div class="row between"><span class="t">${esc(conSede(m.azienda || m.nome || 'Rivenditore', m))}</span><span class="chipgrp">${nov ? '<span class="chip warn">Modificata</span>' : ''}<span class="chip ${r.stato === 'nuova' ? 'warn' : ''}">${r.stato === 'nuova' ? 'Nuova' : 'In preparazione'}</span></span></div>
     <div class="small"><b>${esc(r.indirizzo || '')}</b>${r.piano ? ' · ' + esc(r.piano) : ''}${r.ascensore ? ' · ascensore ' + esc(r.ascensore.toLowerCase()) : ''}${r.tiro ? ' · tiro al piano' : ''}${r.cliente ? ' · ' + esc(r.cliente) : ''}</div>
+    ${r.telefono ? `<div class="small">Cellulare del cliente: <a href="tel:${esc(String(r.telefono).replace(/[^\d+]/g, ''))}">${esc(r.telefono)}</a></div>` : ''}
     <div class="small">${esc(pz)}</div>${r.note ? `<div class="small muted prewrap">${esc(r.note)}</div>` : ''}
     ${nov ? novitaHtml(r, nov) : ''}
     ${fotoRichHtml(r.rivenditore, r.id)}
@@ -1866,7 +1867,7 @@ function preventivoDaRichiesta(r) {
     cliente: dc.cliente, ...(dc.id ? { clienteId: dc.id } : {}),
     riferimento: fin, cantiere: r.indirizzo || '', oggetto: [fin && `Cliente finale: ${fin}`, [r.piano, r.ascensore && `ascensore ${r.ascensore.toLowerCase()}`].filter(Boolean).join(', '), r.note].filter(Boolean).join('\n'),
     righe: s.righe.map(x => { const v = LIST().voci.find(y => y.id === x.voce); return v ? { ...rigaDaVoce(v, x.qta), descr: x.descr } : null; }).filter(Boolean),
-    richiestaRiv: r.id, richiestaDi: r.rivenditore };
+    ...(r.telefono ? { telefonoCantiere: r.telefono } : {}), richiestaRiv: r.id, richiestaDi: r.rivenditore };
 }
 /** Dove va il PDF di un preventivo nell'area del rivenditore: sempre lo stesso file, che si aggiorna a ogni invio. */
 /** Il preventivo torna «Inviato» (per esempio rifatto dopo un rifiuto): il rivenditore può rispondere di nuovo. */
@@ -2682,7 +2683,7 @@ function rTodo() {
 const perLavoroDi = p => p.perLavoro === 'intervento' ? 'intervento' : 'posa';
 const prevDaProgrammare = tipo => S.preventivi.filter(p => p.stato === 'accettato' && perLavoroDi(p) === tipo && !p.nonProgrammare && !lavoroDiPrev(p) && !(tipo === 'intervento' && p.intCreato));
 function datiDaPrev(p) {
-  return { cliente: p.cliente?.nome || '', clienteId: p.clienteId || '', riferimento: p.riferimento || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', telefono: p.cliente?.telefono || '',
+  return { cliente: p.cliente?.nome || '', clienteId: p.clienteId || '', riferimento: p.riferimento || '', indirizzo: p.cantiere || p.cliente?.indirizzo || '', telefono: p.telefonoCantiere || p.cliente?.telefono || '',
     righe: p.righe || [], allegati: p.firmato ? [p.firmato] : [], preventivoId: p.id, amm: 'da_cons', ...(p.sede ? { sede: p.sede } : {}) };
 }
 /** Posa o intervento già in calendario con lo stesso riferimento (e cliente) di un preventivo accettato e libero: li collego da solo.
@@ -4896,7 +4897,7 @@ function sheetPrev(p) {
       <div class="g2">${F('P. IVA / Codice fiscale', inp('cpiva', c.piva))}${F('Telefono', inp('ctel', c.telefono, 'tel'))}</div>
       ${F('Email', inp('cemail', c.email, 'email'))}
     </div>
-    ${F('Indirizzo del cantiere', inp('cantiere', p.cantiere, 'text', 'placeholder="Se diverso da quello del cliente"'))}
+    <div class="g2">${F('Indirizzo del cantiere', inp('cantiere', p.cantiere, 'text', 'placeholder="Se diverso da quello del cliente"'))}${F('Cellulare del cliente finale', inp('telefonoCantiere', p.telefonoCantiere || '', 'tel', 'placeholder="Chi apre in cantiere" inputmode="tel"'))}</div>
     ${F('Oggetto', `<textarea id="f_oggetto" name="oggetto" placeholder="Es. Posa di 6 finestre e 2 portefinestre con smontaggio dei vecchi serramenti">${esc(p.oggetto || '')}</textarea>`)}
     ${kmBox(separaKm(p.righe).km, separaKm(p.righe).euro)}
     ${righeBox(separaKm(p.righe).altre, 'prev', { urgenza: !!p.urgenza, iva: p.iva })}
@@ -4997,7 +4998,7 @@ function salvaPrev(fd) {
   const d = { ...stripId(p),
     numero: fd.get('numero').trim(), data: fd.get('data'), validita: n2(fd.get('validita')), stato: fd.get('stato'),
     cliente: { nome: fd.get('cnome').trim(), tipo: fd.get('ctipo'), indirizzo: fd.get('cindirizzo').trim(), piva: fd.get('cpiva').trim(), telefono: fd.get('ctel').trim(), email: fd.get('cemail').trim() },
-    riferimento: String(fd.get('riferimento') || '').trim(), cantiere: fd.get('cantiere').trim(), oggetto: fd.get('oggetto').trim(), righe: conKm(leggiRighe(), fd), firmato: prevFirmato || null,
+    riferimento: String(fd.get('riferimento') || '').trim(), cantiere: fd.get('cantiere').trim(), telefonoCantiere: String(fd.get('telefonoCantiere') || '').trim(), oggetto: fd.get('oggetto').trim(), righe: conKm(leggiRighe(), fd), firmato: prevFirmato || null,
     urgenza: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, iva: fd.get('iva'), note: fd.get('note').trim(), notaPiede: String(fd.get('notaPiede') || '').trim(), condizioni: fd.get('condTipo') !== 'no', condTipo: ['riv', 'priv'].includes(fd.get('condTipo')) ? fd.get('condTipo') : '',
     perLavoro: fd.get('perLavoro') === 'intervento' ? 'intervento' : 'posa' };
   if (d.stato !== 'bozza' && !d.dataInvio) d.dataInvio = TODAY;
@@ -6332,7 +6333,7 @@ document.addEventListener('click', async e => {
       sheetPrev({ numero: prossimoNumero(S.preventivi, TODAY.slice(0, 4)), data: TODAY, stato: 'bozza', validita: +az.validitaGiorni || 30, iva: az.ivaPredefinita, condizioni: true,
         cliente: { nome: x.cliente || rc.nome || '', tipo: rc.tipo || 'finale', indirizzo: rc.indirizzo || '', piva: rc.piva || '', telefono: rc.telefono || x.telefono || '', email: rc.email || '' },
         ...(x.clienteId || rc.id ? { clienteId: x.clienteId || rc.id } : {}), ...(x.sede ? { sede: x.sede } : {}),
-        riferimento: rifDi(x), cantiere: x.indirizzo || '', oggetto: (k === 'lavori' ? x.installato : x.descrizione) || '',
+        riferimento: rifDi(x), cantiere: x.indirizzo || '', ...(x.telefono && rc.tipo && rc.tipo !== 'finale' ? { telefonoCantiere: x.telefono } : {}), oggetto: (k === 'lavori' ? x.installato : x.descrizione) || '',
         righe: JSON.parse(JSON.stringify(x.righe || [])), urgenza: !!x.urgenzaApplicata, perLavoro: k === 'interventi' ? 'intervento' : 'posa', daLavoro: { kind: k, id: x.id } });
       toast('Preventivo compilato dalla scheda: controlla e salva'); break; }
     case 'apriPrevLav': { const q = S.preventivi.find(r => r.id === id); if (q) sheetPrev(q); break; }
