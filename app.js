@@ -2639,6 +2639,8 @@ function intDaSospesiAuto(kind, id) {
     if (cur.autoSosp && cur.descrizione === cur.descrAuto && cur.descrizione !== descr) store.put('interventi', cur.id, { ...stripId(cur), descrizione: descr, descrAuto: descr, daSospesiDi });
     return;
   }
+  // un intervento non ancora completato (lavoro non finito, da riprogrammare) è già quello con cui torni: non ne creo un secondo uguale
+  if (kind === 'interventi' && !['completato', 'annullato'].includes(src.stato)) return;
   const nid = store.put('interventi', null, { cliente: src.cliente || '', clienteId: src.clienteId || '', telefono: src.telefono || '', indirizzo: src.indirizzo || '',
     riferimento: rifDi(src), cantiereId: kind === 'lavori' ? src.id : (src.cantiereId || ''), ...(src.sede ? { sede: src.sede } : {}), ...(src.clienteFinale ? { clienteFinale: src.clienteFinale } : {}),
     descrizione: descr, descrAuto: descr, autoSosp: true, daSospesiDi, urgenza: 'normale', stato: 'aperto', data: TODAY, dataProg: '', amm: 'da_cons', note: '', sospesi: [], righe: [], materiali: [], allegati: [] });
