@@ -76,7 +76,6 @@ function readHash() {
   const h = location.hash.slice(1);
   if (TABS.some(t => t[0] === h) || ['set', 'listino', 'cantieri', 'moduli', 'accessi', 'documenti', 'rapportiriv', 'an', 'van', 'cli'].includes(h)) UI.tab = h;
   if (h === 'fatture' || h === 'conti') UI.tab = 'cons';
-  if (h === 'magazzino') { UI.tab = 'an'; }
 }
 readHash();
 window.addEventListener('hashchange', () => { readHash(); render(); });
@@ -2207,35 +2206,12 @@ document.addEventListener('click', async e => {
 /* ---------- materiale usato ---------- */
 const NORM = new Map();
 function normNome(s) { const k = String(s || ''); let r = NORM.get(k); if (r === undefined) { r = k.trim().toLowerCase().replace(/\s+/g, ' '); if (NORM.size > 20000) NORM.clear(); NORM.set(k, r); } return r; }
-/** Prezzo unitario di un materiale: dall'ultimo acquisto registrato con le righe (o dal vecchio magazzino). */
-function prezzoMat(nome) {
-  const k = normNome(nome); const fisso = n2(S.prezziMat?.[k]?.prezzo); if (fisso > 0) return fisso; let best = null;
-  for (const m of S.movimenti) if (m.categoria === 'materiale') for (const r of m.righe || []) if (normNome(r.nome) === k && n2(r.prezzoUnit) > 0 && (!best || String(m.data) > best.d)) best = { d: String(m.data), p: n2(r.prezzoUnit) };
-  return best ? best.p : n2(S.magazzino.find(x => normNome(x.nome) === k)?.costoMedio);
-}
-/** Unità di misura di un materiale, se la conosco dagli acquisti. */
-function unitaMat(nome) {
-  const k = normNome(nome); if (S.prezziMat?.[k]?.unita) return S.prezziMat[k].unita;
-  for (const m of S.movimenti) for (const r of m.righe || []) if (normNome(r.nome) === k && r.unita) return r.unita;
-  return S.magazzino.find(x => normNome(x.nome) === k)?.unita || '';
-}
-/** Prezzi del materiale (per sapere quanto costa il materiale di ogni prodotto). */
-function sheetPrezziMat() {
-  const nomi = nomiMateriale();
-  openSheet('Prezzi del materiale', `<div class="small muted">Scrivi quanto paghi ogni materiale: serve solo a calcolare il costo medio del materiale per ogni prodotto che posi.</div>
-    ${nomi.length ? `<div class="stack">${nomi.map((n, i) => `<div class="matrow buy"><input name="pn" value="${esc(n)}" readonly aria-label="Materiale" tabindex="-1"><input class="u" name="pu" placeholder="pz" value="${esc(unitaMat(n))}" aria-label="Unità"><input name="pp" type="number" step="any" inputmode="decimal" placeholder="€" value="${prezzoMat(n) || ''}" aria-label="Prezzo per unità"></div>`).join('')}</div><div class="small muted">Nome · unità (bomboletta, cartuccia, pz…) · prezzo per unità in €</div>`
-      : '<div class="empty small">Ancora nessun materiale: compare qui dopo che lo segni in una posa o in un intervento.</div>'}`,
-  async fd => {
-    const n = fd.getAll('pn'), u = fd.getAll('pu'), pr = fd.getAll('pp'), out = {};
-    n.forEach((x, i) => { const p = n2(pr[i]); if (x && (p > 0 || (u[i] || '').trim())) out[normNome(x)] = { nome: x, unita: (u[i] || '').trim(), prezzo: p }; });
-    store.put('cfg', 'prezziMat', out); toast('Prezzi salvati');
-  });
-}
+/** Unità di misura di un materiale: acquisti e magazzino non ci sono più, resta quella scritta nei vecchi prezzi. */
+function unitaMat(nome) { return S.prezziMat?.[normNome(nome)]?.unita || ''; }
 /** Nomi di materiale già usati: per i suggerimenti mentre scrivi. */
 function nomiMateriale() {
   const c = new Map();
   for (const x of [...S.lavori, ...S.interventi]) for (const m of x.materiali || []) if (m.nome) { const k = normNome(m.nome); const v = c.get(k) || { nome: m.nome.trim(), n: 0 }; v.n++; c.set(k, v); }
-  for (const x of [...S.movimenti.flatMap(m => m.righe || []), ...S.magazzino]) if (x.nome && !c.has(normNome(x.nome))) c.set(normNome(x.nome), { nome: x.nome.trim(), n: 0 });
   return [...c.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome)).map(v => v.nome);
 }
 /** Prodotti posati in un lavoro (voci al pezzo del listino), per dividere il materiale tra i prodotti. */
@@ -2918,7 +2894,7 @@ function rCal() {
   const dl = LAV.filter(l => inPosa(l, UI.day));
   const di = INT.filter(i => intNelGiorno(i, UI.day));
   const de = evDel(UI.day);
-  const empty = !S.lavori.length && !S.interventi.length && !S.movimenti.length;
+  const empty = !S.lavori.length && !S.interventi.length;
   return `${empty ? `<div class="empty"><b>Il diario è vuoto.</b><span>Tocca un giorno e segna la prima posa, oppure carica alcuni dati di esempio per vedere come funziona. Gli esempi si cancellano con un tocco.</span><button class="btn" data-act="seed" type="button">Carica dati di esempio</button></div>` : ''}
   <section class="stack">
     <div class="cal-head"><button class="iconbtn" data-act="month" data-arg="-1" aria-label="Mese precedente" type="button">${svg('l')}</button><h2>${monthName(UI.month)}</h2><button class="iconbtn" data-act="month" data-arg="1" aria-label="Mese successivo" type="button">${svg('r')}</button></div>
@@ -2928,7 +2904,7 @@ function rCal() {
     <div class="legend"><span><i class="str pos">posa</i></span><span><i class="str pos forse">? forse</i></span><span><i class="str urg">urgente</i></span><span><i class="str int">intervento</i></span><span><i class="str ev">ferie, fiere, corsi</i></span><span><i class="str pos done">fatto</i></span><span class="num">${ml.length} pose · ${num(sum(ml, l => l.ore))} h · ${eur(sum(ml, l => l.importo))}</span></div>
     ${barraSelezione()}
   </section>
-  ${S.lavori.some(x => x.esempio) || S.movimenti.some(x => x.esempio) ? `<button class="btn ghost small" data-act="unseed" type="button">Rimuovi i dati di esempio</button>` : ''}`;
+  ${S.lavori.some(x => x.esempio) ? `<button class="btn ghost small" data-act="unseed" type="button">Rimuovi i dati di esempio</button>` : ''}`;
 }
 
 function rInt() {
@@ -3948,7 +3924,7 @@ function statMateriale(lav, ints) {
     if (x.pose) pezziConMat += n2(x.x.pezzi) || contaPezzi(x.x.righe);
     for (const m of mats) { const k = normNome(m.nome); const v = M.get(k) || { nome: m.nome.trim(), q: 0, pose: 0, int: 0 }; v.q += n2(m.qta); x.pose ? v.pose++ : v.int++; M.set(k, v); }
   }
-  const righe = [...M.values()].sort((a, b) => b.q * (prezzoMat(b.nome) || 1) - a.q * (prezzoMat(a.nome) || 1));
+  const righe = [...M.values()].sort((a, b) => b.q - a.q);
   const conMat = lav.filter(l => (l.materiali || []).some(m => m.nome && n2(m.qta) > 0)).length;
   const u = n => unitaMat(n) ? ' ' + esc(unitaMat(n)) : '';
   const prod = materialePerProdotto();
@@ -3959,15 +3935,11 @@ function statMateriale(lav, ints) {
     ${righe.length ? `<div class="tbl-wrap"><table><thead><tr><th>Materiale</th><th class="r">Totale</th><th class="r">Per cantiere</th><th class="r">Per pezzo</th></tr></thead><tbody>${righe.map(r => `<tr><td><b>${esc(r.nome)}</b><div class="small muted">${r.pose ? `${r.pose} ${r.pose === 1 ? 'posa' : 'pose'}` : ''}${r.pose && r.int ? ' · ' : ''}${r.int ? `${r.int} ${r.int === 1 ? 'intervento' : 'interventi'}` : ''}</div></td><td class="r num">${num(r.q, 1)}${u(r.nome)}</td><td class="r num">${num(r.q / (r.pose + r.int), 1)}</td><td class="r num">${r.pose && pezziConMat ? num(r.q / pezziConMat, 2) : '—'}</td></tr>`).join('')}</tbody></table></div>
     <div class="small muted">Nel periodo scelto. «Per pezzo» divide il materiale per i ${num(pezziConMat, 0)} pezzi posati nelle pose in cui l'hai segnato.</div>` : vuoto}
   </section>
-  <section class="panel stack"><div class="row between"><h3>Costo medio del materiale per prodotto</h3><button class="btn sm" data-act="prezziMat" type="button">Prezzi materiale</button></div>
-    ${prod.length ? (() => { const C = prod.map(p => ({ p, c: sum(p.mat, m => m.perPezzo * prezzoMat(m.nome)), manca: p.mat.filter(m => !prezzoMat(m.nome)).length })); return `<div class="tbl-wrap"><table><thead><tr><th>Prodotto</th><th class="r">Pezzi</th><th class="r">€ / pezzo</th></tr></thead><tbody>${C.map(({ p, c, manca }) => `<tr><td><b>${esc(p.nome)}</b>${manca ? `<div class="small muted">${manca} ${manca === 1 ? 'materiale' : 'materiali'} senza prezzo</div>` : ''}</td><td class="r num">${num(p.pezzi, 0)}</td><td class="r num">${c ? eur(c) : '—'}</td></tr>`).join('')}</tbody></table></div>
-    <div class="small muted">Media su tutti i cantieri in cui hai segnato il materiale, con i prezzi che trovi in «Prezzi materiale».</div>`; })() : vuoto}
-  </section>
   <section class="panel stack"><h3>Quanto materiale serve per prodotto</h3>
     ${prod.length ? `<div class="small muted">Da tutti i cantieri in cui hai segnato il materiale. Se in una posa ci sono più prodotti, il materiale si divide in proporzione ai pezzi: più pose registri, più la stima è precisa.</div>
     <div class="chips">${prod.map(p => `<button class="chipf" data-act="matProd" data-arg="${esc(p.nome)}" aria-pressed="${p.nome === aperto}" type="button">${esc(p.nome)} <span class="num">${num(p.pezzi, 0)}</span></button>`).join('')}</div>
     ${P ? `<div class="tbl-wrap"><table><thead><tr><th>Per 1 ${esc(P.nome.toLowerCase())}</th><th class="r">Serve</th><th class="r">Per 10 pezzi</th></tr></thead><tbody>${P.mat.map(m => `<tr><td><b>${esc(m.nome)}</b></td><td class="r num">${num(m.perPezzo, 2)}${u(m.nome)}</td><td class="r num">${num(m.perPezzo * 10, 1)}${u(m.nome)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="small muted num">Su ${num(P.pezzi, 0)} pezzi in ${P.n} ${P.n === 1 ? 'cantiere' : 'cantieri'}${P.puri < P.n ? ` (${P.puri} con solo questo prodotto)` : ''}.${P.mat.some(m => prezzoMat(m.nome)) ? ` Costo del materiale per pezzo: <b>${eur(sum(P.mat, m => m.perPezzo * prezzoMat(m.nome)))}</b>.` : ''}</div>` : ''}` : vuoto}
+    <div class="small muted num">Su ${num(P.pezzi, 0)} pezzi in ${P.n} ${P.n === 1 ? 'cantiere' : 'cantieri'}${P.puri < P.n ? ` (${P.puri} con solo questo prodotto)` : ''}.</div>` : ''}` : vuoto}
   </section>`;
 }
 function statVoci(lav, ints) {
@@ -4171,10 +4143,19 @@ const inp = (name, val, type = 'text', extra = '') => `<input id="f_${name}" nam
 const sel = (name, opts, val) => `<select id="f_${name}" name="${name}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${k === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 const matRow = (m = {}, buy = false) => buy
   ? `<div class="matrow buy"><input name="mn" list="matlist" placeholder="Materiale" value="${esc(m.nome || '')}" aria-label="Materiale"><input name="mq" type="number" step="any" inputmode="decimal" placeholder="Q.tà" value="${esc(m.qta ?? '')}" aria-label="Quantità"><input class="u" name="mu" placeholder="pz" value="${esc(m.unita || '')}" aria-label="Unità"><input name="mp" type="number" step="any" inputmode="decimal" placeholder="€ cad." value="${esc(m.prezzoUnit ?? '')}" aria-label="Prezzo unitario"><button type="button" data-act="rmrow" aria-label="Togli riga">×</button></div>`
-  : `<div class="matrow"><input name="mn" list="matlist" placeholder="Es. schiuma, silicone, viti" value="${esc(m.nome || '')}" aria-label="Materiale"><input name="mq" type="number" step="any" inputmode="decimal" placeholder="Q.tà" value="${esc(m.qta ?? '')}" aria-label="Quantità"><button type="button" data-act="rmrow" aria-label="Togli riga">×</button></div>`;
+  : `<div class="matrow mat2"><input name="mn" list="matlist" placeholder="Es. schiuma, silicone, viti" value="${esc(m.nome || '')}" aria-label="Materiale"><input name="mq" type="number" step="any" inputmode="decimal" placeholder="Q.tà" value="${esc(m.qta ?? '')}" aria-label="Quantità"><button type="button" data-act="rmrow" aria-label="Togli riga">×</button>
+    <select name="mc" aria-label="Chi paga questo materiale">${PAGA_MAT.map(([k, l]) => `<option value="${k}" ${(m.paga || 'incluso') === k ? 'selected' : ''}>${l}</option>`).join('')}</select><input name="mp" type="number" step="0.01" inputmode="decimal" placeholder="€ al pezzo" value="${esc(m.prezzo ?? '')}" aria-label="Prezzo al pezzo da far pagare" ${m.paga === 'pagare' ? '' : 'hidden'}></div>`;
+/** Chi paga il materiale usato: incluso nel prezzo (come sempre), da far pagare a parte, o dato dal rivenditore. */
+const PAGA_MAT = [['incluso', 'Incluso nel conteggio'], ['pagare', 'Da far pagare'], ['rivenditore', 'Dato dal rivenditore']];
+const pagaMatTesto = m => m?.paga === 'pagare' ? 'da far pagare' : m?.paga === 'rivenditore' ? 'dal rivenditore' : '';
+/** Il materiale «da far pagare» entra nelle voci del lavoro (e quindi nel consuntivo), una riga per materiale. */
+function conMat(righe, mats) {
+  const extra = (mats || []).filter(m => m.paga === 'pagare' && n2(m.prezzo) > 0).map(m => ({ voce: '', descr: `Materiale: ${m.nome}`, unita: 'pz', qta: n2(m.qta), prezzo: n2(m.prezzo), magg: '', auto: 'mat' }));
+  return [...(righe || []).filter(r => r.auto !== 'mat'), ...extra];
+}
 function readMats(fd, buy = false) {
-  const n = fd.getAll('mn'), q = fd.getAll('mq'), u = fd.getAll('mu'), p = fd.getAll('mp');
-  return n.map((x, i) => { const o = { nome: x.trim(), qta: n2(q[i]) }; if (buy) { o.unita = (u[i] || '').trim() || unitaMat(x) || 'pz'; o.prezzoUnit = n2(p[i]); } return o; }).filter(o => o.nome && o.qta);
+  const n = fd.getAll('mn'), q = fd.getAll('mq'), c = fd.getAll('mc'), p = fd.getAll('mp');
+  return n.map((x, i) => { const o = { nome: x.trim(), qta: n2(q[i]) }; const paga = c[i] || 'incluso'; if (paga !== 'incluso') o.paga = paga; if (paga === 'pagare') o.prezzo = n2(p[i]); return o; }).filter(o => o.nome && o.qta);
 }
 const matBox = (list, buy = false, title = 'Materiale usato') => `<div class="fieldset"><div class="row between"><span class="fs-t">${title}</span><button type="button" class="btn sm" data-act="addrow" data-arg="${buy ? 'buy' : ''}">+ Riga</button></div>${buy ? '<div class="small muted">Nome · quantità · unità · prezzo unitario</div>' : ''}<div class="matrows" id="matrows">${(list && list.length ? list : [{}]).map(m => matRow(m, buy)).join('')}</div></div>`;
 
@@ -4409,6 +4390,7 @@ function sheetLav(l, prefill) {
     const gg = giorniPosa({ data: fd.get('data'), dataFine, soloFeriali }).length || 1;
     const kmG = n2(fd.get('km'));
     if (kmG > 0) righe = [...righe, { ...rigaKm(kmG * gg, n2(fd.get('euroKm'))), descr: gg > 1 ? `Trasferta (${gg} giorni × ${num(kmG, 1)} km)` : 'Trasferta', kmGiorno: kmG, giorni: gg }];
+    righe = conMat(righe, mats);
     if (gg > 1) installato = [installato, `${gg} giorni`].filter(Boolean).join(', ');
     if (kmG > 0) installato = [installato, `trasferta ${num(kmG * gg, 1)} km`].filter(Boolean).join(', ');
     const d = { riferimento: String(fd.get('riferimento') || '').trim(), data: fd.get('data'), dataFine, soloFeriali, urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, cliente: fd.get('cliente').trim(), indirizzo: fd.get('indirizzo').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), calcolo: modo, installato, pezzi, ore, importo: n2(fd.get('importo')), righe, materiali: mats, amm: fd.get('amm'), note: String(fd.get('note') || '').trim(), sospesi: leggiSospesi(), cartellaId: fd.get('cartellaId') || '', cartellaUrl: fd.get('cartellaUrl').trim(), allegati: sheetFiles };
@@ -4495,7 +4477,7 @@ function sheetInt(i, day, prefill) {
     ${tend('note', 'Note e cose da completare', sospesiAperti(i).length + (i.note ? 1 : 0), boxNoteSospesi(i), !!(i.note || sospesiAperti(i).length))}
   `, async fd => {
     const mats = readMats(fd);
-    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles, copertura: fd.get('copertura') || '' };
+    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conMat(conKm(leggiRighe(), fd), mats), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles, copertura: fd.get('copertura') || '' };
     if (d.dataProg && d.stato === 'aperto') d.stato = 'programmato';
     if (!d.dataProg && d.stato === 'programmato') d.stato = 'aperto';
     d.note = String(fd.get('note') || '').trim(); d.sospesi = leggiSospesi();
@@ -5291,7 +5273,7 @@ function voceCantiere(it, n, c) {
     ${cosa ? `<div class="small prewrap">${esc(cosa)}</div>` : ''}
     ${righe.length ? `<ul class="oggivoci small">${righe.map(r => `<li><span>${esc(r.descr || r.nome)}</span>${n2(r.qta) ? `<b class="num">${num(r.qta, n2(r.qta) % 1 ? 2 : 0)}${r.unita && r.unita !== 'pz' ? ' ' + esc(r.unita) : ''}</b>` : ''}</li>`).join('')}</ul>` : ''}
     ${pos && n2(x.pezzi) ? `<div class="small">Pezzi posati: <b class="num">${num(x.pezzi, 0)}</b></div>` : ''}
-    ${mats.length ? `<div class="small muted">Materiale: ${mats.map(m => esc(`${n2(m.qta) ? num(m.qta, 0) + ' × ' : ''}${m.nome}`)).join(' · ')}</div>` : ''}
+    ${mats.length ? `<div class="small muted">Materiale: ${mats.map(m => esc(`${n2(m.qta) ? num(m.qta, 0) + ' × ' : ''}${m.nome}${pagaMatTesto(m) ? ' (' + pagaMatTesto(m) + ')' : ''}`)).join(' · ')}</div>` : ''}
     ${gg.length ? `<div class="small muted">Giornate: ${gg.map(g => `${fmtD(g, { weekday: 'short', day: 'numeric', month: 'short' })}${testoOrario(x, g) ? ' ' + esc(testoOrario(x, g)) : ''}${(x.giorniFatti || []).includes(g) ? ' ✓' : ''}`).join(' · ')}</div>` : ''}
     ${vis.map(v => `<div class="small muted">Passaggio del ${esc(dIt(v.data))}: lavoro non finito${v.nota ? ' · ' + esc(v.nota) : ''}</div>`).join('')}
     ${sosp.length ? `<div class="sospcard small"><b>Da completare</b><ul>${sosp.map(r => `<li>${esc(r.t)}</li>`).join('')}</ul></div>` : ''}
@@ -5781,7 +5763,7 @@ function sheetAzienda() {
   });
 }
 
-/* foto scontrino */
+/* immagini ridotte prima del caricamento */
 async function shrink(file, max = 1600) {
   try {
     const bmp = await createImageBitmap(file);
@@ -5914,11 +5896,6 @@ function advance(kind, id) {
 function seed() {
   const d = n => { const x = pd(TODAY); x.setDate(x.getDate() + n); return iso(x); };
   const ex = { esempio: true };
-  const buys = [
-    { data: d(-48), fornitore: 'Ferramenta Bianchi', importo: 159.6, righe: [{ nome: 'Schiuma poliuretanica', qta: 12, unita: 'bomboletta', prezzoUnit: 7.9 }, { nome: 'Silicone neutro bianco', qta: 12, unita: 'cartuccia', prezzoUnit: 5.4 }] },
-    { data: d(-20), fornitore: 'Ferramenta Bianchi', importo: 110.7, righe: [{ nome: 'Schiuma poliuretanica', qta: 8, unita: 'bomboletta', prezzoUnit: 7.9 }, { nome: 'Nastro autoespandente', qta: 5, unita: 'rotolo', prezzoUnit: 9.5 }] },
-    { data: d(-12), fornitore: 'Edilcolor', importo: 54, righe: [{ nome: 'Viti 6x80 telaio', qta: 300, unita: 'pz', prezzoUnit: .18 }] }];
-  for (const b of buys) store.put('movimenti', null, { tipo: 'uscita', categoria: 'materiale', numero: '', descrizione: 'Materiale di consumo', ...b, ...ex });
   const lav = [
     { data: d(-15), cliente: 'Impresa Edil Nord', indirizzo: 'Via Nizza 120, Torino', installato: '6 finestre PVC 120×140 con controtelaio', righe: [{ voce: 'fin', descr: 'Finestra', qta: 6, unita: 'pz', prezzo: 80 }], pezzi: 6, ore: 9, importo: 720, materiali: [{ nome: 'Schiuma poliuretanica', qta: 3 }, { nome: 'Silicone neutro bianco', qta: 4 }, { nome: 'Viti 6x80 telaio', qta: 48 }], amm: 'fatt' },
     { data: d(-8), cliente: 'Famiglia Ferrero', indirizzo: 'Corso Francia 45, Collegno', installato: '2 portefinestre alluminio + 2 persiane', righe: [{ voce: 'pf', descr: 'Portafinestra', qta: 2, unita: 'pz', prezzo: 90 }, { voce: 'ptf', descr: 'Persiana telaio finestra', qta: 2, unita: 'pz', prezzo: 40 }], pezzi: 4, ore: 7.5, importo: 560, materiali: [{ nome: 'Schiuma poliuretanica', qta: 2 }, { nome: 'Nastro autoespandente', qta: 2 }, { nome: 'Viti 6x80 telaio', qta: 24 }], amm: 'cons' },
@@ -5934,7 +5911,7 @@ function seed() {
   toast('Esempi caricati');
 }
 function unseed() {
-  for (const c of ['lavori', 'interventi', 'movimenti', 'magazzino']) for (const x of S[c].filter(r => r.esempio)) store.drop(c, x.id);
+  for (const c of ['lavori', 'interventi']) for (const x of S[c].filter(r => r.esempio)) store.drop(c, x.id);
   if (S.furgone?.esempio) store.drop('cfg', 'furgone');
   toast('Esempi rimossi');
 }
@@ -6196,7 +6173,6 @@ document.addEventListener('click', async e => {
       toast(nuovi.length ? 'Stima inserita: correggi le quantità con quelle vere a fine lavoro' : 'Il materiale stimato è già nella lista');
       break;
     }
-    case 'prezziMat': sheetPrezziMat(); break;
     case 'cantFoto': { const foto = fileCantPrec.filter(eImmagine); apriFoto(foto.map(f => ({ path: f.path, nome: f.nome })), +arg || 0); break; }
     case 'cantDoc': { const d = fileCantPrec.filter(f => !eImmagine(f))[+arg || 0]; if (d) guardaFile(d.path, d.nome); break; }
     case 'matProd': UI.matProd = arg; render(); break;
@@ -6420,6 +6396,7 @@ document.addEventListener('change', e => {
   if (t.id === 'f_cantPick' && t.value) usaCantiere(t.value);
   if (t.id === 'f_condTipo') t.dataset.touched = '1';
   if (t.name === 'rm' && t.closest('#righe')) { chiamataMinimi(); aggiornaTotali(); }
+  if (t.name === 'mc' && t.closest('.matrow')) { const p = t.closest('.matrow').querySelector('[name="mp"]'); if (p) { p.hidden = t.value !== 'pagare'; if (!p.hidden) p.focus(); } }
   if (t.id === 'f_urgenza') { const u = $('#f_urgApp'); if (u && !u.dataset.touched) { u.checked = t.value !== 'normale'; aggiornaTotali(); } }
   if (t.id === 'f_cnome') compilaCliente(t.value);
   if (t.id === 'f_cliente') { compilaDaRubrica(t.value); aggiornaCliInfo(); }

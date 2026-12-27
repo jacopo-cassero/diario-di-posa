@@ -773,3 +773,8 @@ details.cantf>summary .tend-t .i{flex:none}
 .copseg span{display:block;text-align:center;padding:10px 8px;border:1px solid var(--line);border-radius:10px;cursor:pointer;min-height:44px;box-sizing:border-box}
 .copseg input:checked+span{background:var(--accent,#E9AB3C);border-color:var(--accent,#E9AB3C);color:#2D2D2D;font-weight:600}
 .copseg input:focus-visible+span{outline:2px solid var(--accent,#E9AB3C);outline-offset:2px}
+
+/* materiale: chi lo paga */
+.matrow.mat2{grid-template-columns:minmax(0,1fr) 72px 40px;padding-bottom:6px;border-bottom:1px dashed var(--line)}
+.matrow.mat2 select[name="mc"]{grid-column:1/2}
+.matrow.mat2 input[name="mp"]{grid-column:2/4}
