@@ -2643,7 +2643,7 @@ function intDaSospesiAuto(kind, id) {
   if (kind === 'interventi' && !['completato', 'annullato'].includes(src.stato)) return;
   const nid = store.put('interventi', null, { cliente: src.cliente || '', clienteId: src.clienteId || '', telefono: src.telefono || '', indirizzo: src.indirizzo || '',
     riferimento: rifDi(src), cantiereId: kind === 'lavori' ? src.id : (src.cantiereId || ''), ...(src.sede ? { sede: src.sede } : {}), ...(src.clienteFinale ? { clienteFinale: src.clienteFinale } : {}),
-    descrizione: descr, descrAuto: descr, autoSosp: true, daSospesiDi, urgenza: 'normale', stato: 'aperto', data: TODAY, dataProg: '', amm: 'da_cons', note: '', sospesi: [], righe: [], materiali: [], allegati: [] });
+    descrizione: descr, descrAuto: descr, autoSosp: true, daSospesiDi, copertura: 'completamento', urgenza: 'normale', stato: 'aperto', data: TODAY, dataProg: '', amm: 'da_cons', note: '', sospesi: [], righe: [], materiali: [], allegati: [] });
   store.put(kind, id, { ...stripId(S[kind].find(x => x.id === id)), sospInt: nid });
   setTimeout(() => toast('Creato l\'intervento da programmare per completare: lo trovi in Interventi'), 50);
 }
@@ -2654,13 +2654,17 @@ function rigaNoteSospesi(x, kind) {
   const intAperto = x.sospInt && S.interventi.some(i => i.id === x.sospInt && !['completato', 'annullato'].includes(i.stato));
   return `${x.note ? `<div class="small muted prewrap">${esc(x.note)}</div>` : ''}${ap.length ? `<div class="sospcard"><b>Da completare (${ap.length})</b><ul>${ap.map(r => `<li>${esc(r.t)}</li>`).join('')}</ul>${intAperto ? `<span class="small muted">Intervento per completare già creato</span>` : kind ? `<button type="button" class="btn sm" data-act="intDaSospesi" data-arg="${kind}" data-id="${esc(x.id)}">${svg('plus', 'i')} Crea intervento per completare</button>` : ''}</div>` : ''}`;
 }
+/** Garanzia o completamento: non si fa pagare. Vuoto = a pagamento. */
+const COPERTURE = [['', 'A pagamento'], ['garanzia', 'Garanzia'], ['completamento', 'Completamento']];
+const gratis = x => x?.copertura === 'garanzia' || x?.copertura === 'completamento';
+const chipCop = x => gratis(x) ? `<small class="chip cop">${x.copertura === 'garanzia' ? 'Garanzia' : 'Completamento'}</small>` : '';
 function intCard(i, giorno = '') {
   const st = STATI.find(s => s[0] === (i.stato || 'aperto')) || STATI[0];
   const vis = giorno && visitaDel(i, giorno), V = visiteDi(i);
   const puoRiprog = i.dataProg && !intChiuso(i) && i.dataProg <= TODAY;
   const u = URG.find(x => x[0] === (i.urgenza || 'normale')) || URG[0];
   return `<div class="card urg-${u[0]}" role="button" tabindex="0" data-act="editInt" data-id="${i.id}">
-    <div class="row between"><span class="t">${esc(i.cliente || 'Cliente')}${i.forse && i.dataProg ? ' <small class="chip forse">Forse</small>' : ''}${i.sede ? ` <small class="sedechip">${esc(i.sede)}</small>` : ''}${chipCli(i)}${rifDi(i) ? `<small class="rif">Rif. ${esc(rifDi(i))}</small>` : ''}</span><span class="price">${n2(i.costo) ? eur(i.costo) : ''}</span></div>
+    <div class="row between"><span class="t">${esc(i.cliente || 'Cliente')}${i.forse && i.dataProg ? ' <small class="chip forse">Forse</small>' : ''}${i.sede ? ` <small class="sedechip">${esc(i.sede)}</small>` : ''}${chipCli(i)}${chipCop(i)}${rifDi(i) ? `<small class="rif">Rif. ${esc(rifDi(i))}</small>` : ''}</span><span class="price">${gratis(i) ? '' : n2(i.costo) ? eur(i.costo) : ''}</span></div>
     ${GESTORE() && giorno ? diarioDel(i, giorno).map(e => `<div class="small diariomini">${svg('lock', 'i')} ${esc(e.testo.length > 90 ? e.testo.slice(0, 90) + '…' : e.testo)}</div>`).join('') : ''}
     ${vis ? `<div class="visita small"><b>Passaggio del ${fmtD(vis.data, { day: 'numeric', month: 'short' })}: lavoro non finito</b>${i.stato === 'completato' ? ' · poi completato' : i.dataProg ? ` · si torna ${fmtD(i.dataProg, { weekday: 'short', day: 'numeric', month: 'short' })}` : ' · da riprogrammare'}${vis.nota ? `<br>${esc(vis.nota)}` : ''}</div>` : i.dataProg ? badgeOrario(i) : ''}
     ${i.indirizzo ? `<div class="addr">${esc(i.indirizzo)}</div>` : ''}
@@ -2982,7 +2986,7 @@ function rCons() {
   if (store.st.lastSync && !consCollegati) setTimeout(collegaConsVecchi, 0);
   let h = `<div class="row between"><h2>Consuntivi</h2></div>`;
   {
-    const all = [...S.lavori.filter(x => !x.forse && x.data).map(x => ({ ...x, _k: 'lavori', _d: x.data, _t: x.installato })), ...S.interventi.filter(i => i.stato === 'completato').map(x => ({ ...x, _k: 'interventi', _d: x.dataProg || x.data, importo: x.costo, _t: x.descrizione }))].filter(x => n2(x.importoCons ?? x.importo) > 0 && x._d <= TODAY).sort((a, b) => String(a._d).localeCompare(b._d));
+    const all = [...S.lavori.filter(x => !x.forse && x.data).map(x => ({ ...x, _k: 'lavori', _d: x.data, _t: x.installato })), ...S.interventi.filter(i => i.stato === 'completato' && !gratis(i)).map(x => ({ ...x, _k: 'interventi', _d: x.dataProg || x.data, importo: x.costo, _t: x.descrizione }))].filter(x => n2(x.importoCons ?? x.importo) > 0 && x._d <= TODAY).sort((a, b) => String(a._d).localeCompare(b._d));
     h += `<div class="small muted">Ogni lavoro passa per sei tappe: consuntivo da fare, da inviare, da accettare, da fatturare, da incassare, incassato. Quando il rivenditore accetta il consuntivo dalla sua area, passa da solo in «Da fatturare». Tocca il pulsante per farlo avanzare; se hai sbagliato, correggi dal menu «Stato».</div>`;
     AMM.forEach(([k, l, c]) => {
       let L = all.filter(x => (x.amm || 'da_cons') === k);
@@ -4472,6 +4476,8 @@ function sheetInt(i, day, prefill) {
     ${campoSquadra(i)}
     ${F('Problema / lavoro da fare', `<textarea id="f_descrizione" name="descrizione" placeholder="Es. regolazione anta che non chiude, sostituzione guarnizione">${esc(i.descrizione || '')}</textarea>`)}
     <div class="g2">${F('Urgenza', sel('urgenza', URG.map(u => [u[0], u[1]]), i.urgenza || 'normale'))}${F('Stato', sel('stato', STATI.map(s => [s[0], s[1]]), i.stato || 'aperto'))}</div>
+    <div class="f"><span>Si fa pagare?</span><div class="seg copseg" role="radiogroup">${COPERTURE.map(([k, l]) => `<label><input type="radio" name="copertura" value="${k}" ${(i.copertura || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      <div class="small muted">Garanzia o completamento: non va nei consuntivi e non si fattura. Se non scegli niente è a pagamento.</div></div>
     <label class="check small"><input type="checkbox" name="forse" id="f_forse" ${i.forse ? 'checked' : ''}> Data forse (non ancora sicura)</label>
     <div class="g2">${F('Data richiesta', inp('data', i.data, 'date'))}${F('Data intervento', inp('dataProg', i.dataProg, 'date'))}</div>
     ${visiteDi(i).length ? `<div class="small muted">Già passato: ${visiteDi(i).map(v => `<b>${fmtD(v.data, { day: 'numeric', month: 'short', year: 'numeric' })}</b>${v.nota ? ' (' + esc(v.nota) + ')' : ''}`).join(', ')} — lavoro non finito, riprogrammato.</div>` : ''}
@@ -4489,7 +4495,7 @@ function sheetInt(i, day, prefill) {
     ${tend('note', 'Note e cose da completare', sospesiAperti(i).length + (i.note ? 1 : 0), boxNoteSospesi(i), !!(i.note || sospesiAperti(i).length))}
   `, async fd => {
     const mats = readMats(fd);
-    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles };
+    const d = { cantiereId: fd.get('cantiereId') || '', riferimento: String(fd.get('riferimento') || '').trim(), cliente: fd.get('cliente').trim(), ...leggiTel(fd), notaPiede: String(fd.get('notaPiede') || '').trim(), indirizzo: fd.get('indirizzo').trim(), descrizione: fd.get('descrizione').trim(), urgenza: fd.get('urgenza'), stato: fd.get('stato'), data: fd.get('data') || TODAY, dataProg: fd.get('dataProg'), costo: n2(fd.get('costo')), ore: n2(fd.get('ore')), righe: conKm(leggiRighe(), fd), urgenzaApplicata: !!fd.get('urgApp'), urgenzaPct: LIST().urgenzaPct, materiali: mats, amm: fd.get('amm'), allegati: sheetFiles, copertura: fd.get('copertura') || '' };
     if (d.dataProg && d.stato === 'aperto') d.stato = 'programmato';
     if (!d.dataProg && d.stato === 'programmato') d.stato = 'aperto';
     d.note = String(fd.get('note') || '').trim(); d.sospesi = leggiSospesi();
@@ -5280,7 +5286,7 @@ function voceCantiere(it, n, c) {
   const all = (x.allegati || []).filter(f => f?.path), foto = all.filter(eImmagine), doc = all.filter(f => !eImmagine(f));
   const futuro = pos ? !x.data || x.data > TODAY : !x.dataProg || x.dataProg > TODAY;
   return `<details class="cantvoce cantv ${futuro ? 'futuro' : ''}" data-cant="v:${esc(x.id)}" ${UI.cantAperti?.has('v:' + x.id) ? 'open' : ''}>
-    <summary><span class="cv-t"><b>${titolo}</b> <span class="small muted">· ${esc(quando)}</span></span>${st[1] ? `<span class="chip ${st[0]}">${esc(st[1])}</span>` : ''}</summary><div class="stack cv-c">
+    <summary><span class="cv-t"><b>${titolo}</b> <span class="small muted">· ${esc(quando)}</span> ${chipCop(x)}</span>${st[1] ? `<span class="chip ${st[0]}">${esc(st[1])}</span>` : ''}</summary><div class="stack cv-c">
     ${it.tramite || (c && x.cliente && normNome(x.cliente) !== normNome(c.nome)) ? `<div class="small muted">Per ${esc(x.cliente)}</div>` : ''}
     ${cosa ? `<div class="small prewrap">${esc(cosa)}</div>` : ''}
     ${righe.length ? `<ul class="oggivoci small">${righe.map(r => `<li><span>${esc(r.descr || r.nome)}</span>${n2(r.qta) ? `<b class="num">${num(r.qta, n2(r.qta) % 1 ? 2 : 0)}${r.unita && r.unita !== 'pz' ? ' ' + esc(r.unita) : ''}</b>` : ''}</li>`).join('')}</ul>` : ''}

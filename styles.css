@@ -764,3 +764,12 @@ details.cantf>summary .tend-t .i{flex:none}
 .cantvoce .thumbs img{width:72px;height:72px;object-fit:cover;border-radius:8px}
 
 .mk.ev-app{background:var(--altro)} .evcard.ev-app{border-left-color:var(--altro)} .evchip.ev-app{background:var(--altro-bg);color:var(--altro)}
+
+/* garanzia / completamento */
+.chip.cop{background:var(--ok-bg,#e6f4ea);color:var(--ok,#2e7d4f);margin-left:4px}
+.copseg{display:flex;gap:6px;flex-wrap:wrap}
+.copseg label{flex:1;min-width:96px}
+.copseg input{position:absolute;opacity:0;pointer-events:none;width:1px;min-height:0}
+.copseg span{display:block;text-align:center;padding:10px 8px;border:1px solid var(--line);border-radius:10px;cursor:pointer;min-height:44px;box-sizing:border-box}
+.copseg input:checked+span{background:var(--accent,#E9AB3C);border-color:var(--accent,#E9AB3C);color:#2D2D2D;font-weight:600}
+.copseg input:focus-visible+span{outline:2px solid var(--accent,#E9AB3C);outline-offset:2px}
